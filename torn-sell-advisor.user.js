@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Sell Advisor
 // @namespace    Ste5144/Torn-Script
-// @version      1.4.0
+// @version      1.5.0
 // @description  Display-only. Ranks every inventory item by where to sell it (NPC shop, item market, bazaar, trade) and the price to set. No game actions.
 // @author       SterlingArcher
 // @match        https://www.torn.com/item.php*
@@ -34,7 +34,7 @@
  *   IM net      = (lowest item-market listing - undercut) x (1 - 5% tax)
  *   Bazaar net  = min(lowest IM listing, lowest bazaar listing) - undercut      (no tax)
  *   Trade net   = market value x trader %                                        (if set)
- *   NPC net     = Torn's sell price                                              (instant, no tax)
+ *   City net    = a city shop price you entered in Settings (the API figure is unreliable) (instant, no tax)
  *   Abroad net  = foreign shop price x 75% (Black Market drugs x 100%), best country (needs a trip)
  *   Pick: NPC if within "instant tolerance" of the best player net; otherwise the best net,
  *   but prefer the item market over bazaar unless bazaar beats it by the "bazaar premium".
@@ -51,6 +51,8 @@
       undercut: 1,              // $ below the lowest listing
       bazaarPremium: 0.01,      // bazaar must net >= 1% more than IM to be chosen (slower sale)
       instantTolerance: 0.02,   // take NPC if it is within 2% of the best player net
+      useApiCity: false,        // the API "sell_price" is NOT what city shops pay (AK-47 $10,000, Xanax $825k); off by default
+      cityPrices: 'Passport=580000', // city shop prices you have confirmed in game, one per line: Name=price
       priceGear: false,         // false = weapons/armour (RW or bonus items vary) are left for you to price
       autoFill: false,          // true = put the bazaar price in each Price box as soon as the row loads
       abroadPremium: 0.05,      // abroad must net >= 5% more than the best home option (it costs a flight)
@@ -58,6 +60,16 @@
       minLiveValue: 1000000,    // only fetch live listings when qty x MV >= this (saves API calls)
       keep: 'Can of Red Cow\nSix-Pack of Energy Drink\nFeathery Hotel Coupon\nBusiness Class Ticket',
       check: 'Drug Pack\nXanax\nFirst Aid Kit\nSmall First Aid Kit\nMorphine\nBlood Bag',
+    },
+
+    cityMap(str) {
+      const m = new Map();
+      String(str || '').split(/\n/).forEach(l => {
+        const [n, v] = l.split('=');
+        const price = +(v || '').replace(/[^\d.]/g, '');
+        if (n && n.trim() && price > 0) m.set(n.trim().toLowerCase(), price);
+      });
+      return m;
     },
 
     lines(s) { return String(s || '').split(/\n|,/).map(x => x.trim().toLowerCase()).filter(Boolean); },
@@ -136,7 +148,9 @@
     // Core decision for one item
     decide(item, ref, live, cfg, keepSet, checkSet, shops) {
       const name = (ref?.name || item.name || '').toLowerCase();
-      const mv = ref?.mv || 0, npc = ref?.npc || 0;
+      const mv = ref?.mv || 0;
+      const manualCity = Core.cityMap(cfg.cityPrices).get(name);
+      const npc = manualCity || (cfg.useApiCity ? (ref?.npc || 0) : 0);
       const imLow = live?.imLow ?? null, bzLow = live?.bzLow ?? null;
       const u = cfg.undercut;
 
@@ -185,7 +199,7 @@
       let flag = '';
       if (keepSet.has(name)) { flag = 'On keep list'; action = 'KEEP'; }
       else if (checkSet.has(name)) flag = 'Check Monarch needs first';
-      if (npc && mv && npc > mv * 0.5 && (action === 'NPC' || npc >= bestPlayer * 0.9)) flag = flag || 'City pays near market value: confirm the shop price in game';
+      if (!manualCity && npc && mv && npc > mv * 0.5) flag = flag || 'City price from the API: confirm the shop price in game';
       if (!live) flag = flag || 'Estimate (no live listings fetched)';
       if (bzLow && imLow && bzLow < imLow * (1 - cfg.imTax)) flag = flag || 'Bazaars undercutting IM by >5%';
 
@@ -484,6 +498,8 @@
       ['key', 'API key (Limited)', 'password'], ['undercut', 'Undercut ($)', 'number'],
       ['bazaarPremium', 'Bazaar premium over IM net (0.01 = 1%)', 'number'],
       ['instantTolerance', 'Take NPC if within (0.02 = 2%)', 'number'],
+      ['cityPrices', 'City shop prices you have confirmed (Name=price, one per line)', 'textarea'],
+      ['useApiCity', 'Also use the API city price for other items (true/false; often wrong)', 'text'],
       ['priceGear', 'Price weapons/armour by item type anyway (true/false; RW items will be wrong)', 'text'],
       ['autoFill', 'Auto-fill bazaar price when a row loads (true/false)', 'text'],
       ['abroadPremium', 'Abroad must beat home by (0.05 = 5%)', 'number'],
