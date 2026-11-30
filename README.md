@@ -267,12 +267,14 @@ Shows where each item you own nets the most (bazaar, item market, city shop, a s
 - **Maths per unit:** item market = (lowest listing − $1) × 0.95; bazaar = lower of the lowest item market and bazaar listings − $1, never below the city price, no tax; city shop = Torn's sell price; abroad = best foreign shop that stocks the item × 75% (drugs at the Black Market × 100%); trade = market value × your trader % (off by default).
 - **Choice:** city shop if within 2% of the best player price; bazaar over item market only if it nets 1% more; abroad only if it beats home by 5% (it needs a flight). Keep list (Red Cow, Six-Pack of Energy Drink, Feathery Hotel Coupon, Business Class Ticket) shows KEEP; drugs and medical items say "Check Monarch needs first". Faction-owned and equipped items are skipped. All of these are in Settings.
 - **Data:** Torn API v2 with a Limited key (item list, inventory by category, item market listings), Weav3r for bazaar listings (item ID only, no key) and YATA for foreign shop prices (no key). Live prices: one item every 0.75 s, cached 5 minutes; abroad prices cached 10 minutes.
+- **Weapons and armour** (Primary, Secondary, Melee, Defensive) show **Price yourself**: ranked war (yellow, orange, red) and bonus items are each worth a different amount, so one price per item type would be wrong. The lowest plain listing is shown for reference only, nothing is filled in, and they are left out of the totals. Temporary weapons are priced as normal. Settings can turn this off.
 - **Checks:** a city price close to market value is flagged (the API figure for Xanax has looked wrong before). Abroad ignores travel time and carry space; weapons and armour sell at most 100 per item per trip.
 
 ### Versions
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.4.0 | 30 Nov 2026 | Weapons and armour are no longer priced by item type (RW and bonus items vary): they show Price yourself, with the lowest plain listing for reference, no fill, and no totals. |
 | 1.3.0 | 30 Nov 2026 | Green ↻ beside each Price box: fresh prices, then the bazaar price goes in the box. Optional auto-fill setting (off). Line shows when it was updated. Flag when the city price is close to market value. |
 | 1.2.0 | 30 Nov 2026 | Selling abroad (Travel 2.0): best country from YATA prices, 75% of shop price (Black Market drugs 100%); Abroad column and filter. |
 | 1.1.0 | 30 Nov 2026 | Price line under each item on the bazaar Add items page; click the bazaar price to fill the box. Inventory read per category (the API rejects "All"), falling back to the items on the page. |

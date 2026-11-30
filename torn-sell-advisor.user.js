@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Sell Advisor
 // @namespace    Ste5144/Torn-Script
-// @version      1.3.0
+// @version      1.4.0
 // @description  Display-only. Ranks every inventory item by where to sell it (NPC shop, item market, bazaar, trade) and the price to set. No game actions.
 // @author       SterlingArcher
 // @match        https://www.torn.com/item.php*
@@ -51,6 +51,7 @@
       undercut: 1,              // $ below the lowest listing
       bazaarPremium: 0.01,      // bazaar must net >= 1% more than IM to be chosen (slower sale)
       instantTolerance: 0.02,   // take NPC if it is within 2% of the best player net
+      priceGear: false,         // false = weapons/armour (RW or bonus items vary) are left for you to price
       autoFill: false,          // true = put the bazaar price in each Price box as soon as the row loads
       abroadPremium: 0.05,      // abroad must net >= 5% more than the best home option (it costs a flight)
       traderPct: 0,             // e.g. 0.97 if a trader / board buyer pays 97% of market value; 0 = ignore
@@ -148,6 +149,17 @@
       const bzNet = bzPrice || 0;
 
       const trNet = cfg.traderPct > 0 && mv ? Math.floor(mv * cfg.traderPct) : 0;
+
+      // Weapons and armour: ranked war (yellow/orange/red) and bonus items are priced per item, not by type.
+      const gear = /^(primary|secondary|melee|defensive)$/i.test(ref?.type || '');
+      if (gear && !cfg.priceGear) {
+        return {
+          id: item.id, name: ref?.name || item.name, qty: item.qty, mv, npc, imLow, bzLow,
+          imPrice: null, imNet: 0, bzPrice: null, bzNet: 0, trNet: 0, abNet: 0, abCountry: '',
+          action: 'PRICE YOURSELF', price: null, net: 0, total: 0, upliftVsIM: 0, gear: true,
+          flag: 'Weapon/armour: RW and bonus items vary, so price each one yourself (lowest plain listing shown for reference only)',
+        };
+      }
 
       const ab = Core.bestAbroad(ref, shops);
       const abNet = ab ? ab.net : 0;
@@ -340,6 +352,12 @@
   }
 
   function drawLine(line, d, r) {
+    if (d.gear) {
+      line.innerHTML = `<span class="tsa-warn">Weapon/armour: RW and bonus items vary, so price this one yourself.</span>` +
+        (d.imLow ? ` <span class="tsa-net">Lowest plain listing ${fmt(d.imLow)} (reference only)</span>` : '') +
+        (d.npc ? ` <span class="tsa-net">| City shop ${fmt(d.npc)}</span>` : '');
+      return;
+    }
     const best = d.action;
     const part = (label, key, price, net, fill) => {
       const on = best === key ? ' tsa-best' : '';
@@ -385,7 +403,7 @@
         const [live, abroad] = await Promise.all([getLive(r.id, c.key, force), getAbroad(force)]);
         const d = Core.decide({ id: r.id, qty: r.qty }, ref, live, c, keepSet, checkSet, abroad.get(r.id));
         drawLine(line, d, r);
-        if (fill && d.action !== 'KEEP') putPrice(r, d.bzPrice);
+        if (fill && !d.gear && d.action !== 'KEEP') putPrice(r, d.bzPrice);
         return d;
       };
 
@@ -426,7 +444,7 @@
   #tsa th,#tsa td{padding:4px 6px;border-bottom:1px solid #2a2a2a;text-align:right;white-space:nowrap}
   #tsa th{position:sticky;top:0;background:#262626;cursor:pointer}
   #tsa td:first-child,#tsa th:first-child{text-align:left}
-  #tsa .a-NPC{color:#fc6}#tsa .a-BAZAAR{color:#6d6}#tsa .a-ITEM.MARKET,#tsa .a-ITEM{color:#6bf}#tsa .a-TRADE{color:#d8f}#tsa .a-KEEP{color:#888}#tsa .a-ABROAD{color:#f9a}
+  #tsa .a-NPC{color:#fc6}#tsa .a-BAZAAR{color:#6d6}#tsa .a-ITEM.MARKET,#tsa .a-ITEM{color:#6bf}#tsa .a-TRADE{color:#d8f}#tsa .a-KEEP{color:#888}#tsa .a-ABROAD{color:#f9a}#tsa .a-PRICE{color:#fb5}
   #tsa .copy{cursor:copy;text-decoration:underline dotted}
   #tsa .set{display:none;padding:8px;gap:8px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));border-bottom:1px solid #333}
   #tsa .set label{display:flex;flex-direction:column;gap:2px}
@@ -446,7 +464,7 @@
     p.innerHTML = `
       <header><b>Sell Advisor</b>
         <label><input type="checkbox" id="tsa-hidekeep" checked> hide KEEP</label>
-        <select id="tsa-filter"><option value="">All actions</option><option>BAZAAR</option><option>ITEM MARKET</option><option>NPC</option><option>TRADE</option><option>ABROAD</option><option>KEEP</option></select>
+        <select id="tsa-filter"><option value="">All actions</option><option>BAZAAR</option><option>ITEM MARKET</option><option>NPC</option><option>TRADE</option><option>ABROAD</option><option>PRICE YOURSELF</option><option>KEEP</option></select>
         <button id="tsa-run">Refresh</button><button id="tsa-csv">CSV</button><button id="tsa-cfg">Settings</button><button id="tsa-x">Close</button>
       </header>
       <div class="set" id="tsa-set"></div>
@@ -466,6 +484,7 @@
       ['key', 'API key (Limited)', 'password'], ['undercut', 'Undercut ($)', 'number'],
       ['bazaarPremium', 'Bazaar premium over IM net (0.01 = 1%)', 'number'],
       ['instantTolerance', 'Take NPC if within (0.02 = 2%)', 'number'],
+      ['priceGear', 'Price weapons/armour by item type anyway (true/false; RW items will be wrong)', 'text'],
       ['autoFill', 'Auto-fill bazaar price when a row loads (true/false)', 'text'],
       ['abroadPremium', 'Abroad must beat home by (0.05 = 5%)', 'number'],
       ['traderPct', 'Trader / board buyer pays (0.97 = 97% of MV; 0 = off)', 'number'],
