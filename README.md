@@ -15,6 +15,7 @@ Tampermonkey userscripts for Torn City (torn.com). All scripts are display-only:
 | Quick Mail | Any Torn page with player names | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail.user.js) |
 | War Board | Faction pages (`factions.php`) | Public (+ FFScouter key) | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/archer-war-board.user.js) |
 | Bazaar Scalper | Any player's bazaar (`bazaar.php`); Deals tab also on the Item Market | Public | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-bazaar-scalper.user.js) |
+| Sell Advisor | Your bazaar's Add items page; panel on Items and Bazaar | Limited | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-sell-advisor.user.js) |
 
 ## Installing
 
@@ -256,3 +257,24 @@ Display only. On any bazaar, each item gets a badge with its resale value and th
 | 1.1.0 | 22 Nov 2026 | Deals tab: cheapest bazaar listings across Torn for a watchlist (Weav3r feed), with stack profit and seller links. Stack-profit filter. Tabs for This bazaar / Deals / Settings. Runs on the Item Market too (Deals only). |
 | 1.0.1 | 22 Nov 2026 | Badge is now one short line under the stock count (was a narrow column overlapping the next item); full detail on hover. Stock count read from "(N in stock)". |
 | 1.0.0 | 22 Nov 2026 | First version. |
+
+## Sell Advisor
+
+Shows where each item you own nets the most (bazaar, item market, city shop, a shop abroad, or a trade) and the price to set. It never lists, sells or submits anything.
+
+- **Add items page (`bazaar.php#/add`):** a line under each item name, for example `Bazaar @ $820,999 | Item market @ $829,999 (net $788,499) | City shop @ $2,500 | ★ Abroad (Japan) @ $900,000`. The ★ marks the best net. Click the Bazaar price, or the green **↻** next to the Price box, to put the bazaar price in that box (↻ fetches fresh prices first). You still set the quantity and press Add to bazaar.
+- **Sell Advisor button** (bottom right, Items and Bazaar pages): a table of every inventory item with the action, price, net per unit and total, "+ vs IM", filters, sorting and CSV export. Price cells copy on click.
+- **Maths per unit:** item market = (lowest listing − $1) × 0.95; bazaar = lower of the lowest item market and bazaar listings − $1, never below the city price, no tax; city shop = Torn's sell price; abroad = best foreign shop that stocks the item × 75% (drugs at the Black Market × 100%); trade = market value × your trader % (off by default).
+- **Choice:** city shop if within 2% of the best player price; bazaar over item market only if it nets 1% more; abroad only if it beats home by 5% (it needs a flight). Keep list (Red Cow, Six-Pack of Energy Drink, Feathery Hotel Coupon, Business Class Ticket) shows KEEP; drugs and medical items say "Check Monarch needs first". Faction-owned and equipped items are skipped. All of these are in Settings.
+- **Data:** Torn API v2 with a Limited key (item list, inventory by category, item market listings), Weav3r for bazaar listings (item ID only, no key) and YATA for foreign shop prices (no key). Live prices: one item every 0.75 s, cached 5 minutes; abroad prices cached 10 minutes.
+- **Checks:** a city price close to market value is flagged (the API figure for Xanax has looked wrong before). Abroad ignores travel time and carry space; weapons and armour sell at most 100 per item per trip.
+
+### Versions
+
+| Version | Date | Changes |
+|---|---|---|
+| 1.3.0 | 30 Nov 2026 | Green ↻ beside each Price box: fresh prices, then the bazaar price goes in the box. Optional auto-fill setting (off). Line shows when it was updated. Flag when the city price is close to market value. |
+| 1.2.0 | 30 Nov 2026 | Selling abroad (Travel 2.0): best country from YATA prices, 75% of shop price (Black Market drugs 100%); Abroad column and filter. |
+| 1.1.0 | 30 Nov 2026 | Price line under each item on the bazaar Add items page; click the bazaar price to fill the box. Inventory read per category (the API rejects "All"), falling back to the items on the page. |
+| 1.0.0 | 30 Nov 2026 | First version: panel ranking every item by sell route. |
+
