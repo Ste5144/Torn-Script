@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Sell Advisor
 // @namespace    Ste5144/Torn-Script
-// @version      1.5.0
+// @version      1.6.0
 // @description  Display-only. Ranks every inventory item by where to sell it (NPC shop, item market, bazaar, trade) and the price to set. No game actions.
 // @author       SterlingArcher
 // @match        https://www.torn.com/item.php*
@@ -54,6 +54,7 @@
       useApiCity: false,        // the API "sell_price" is NOT what city shops pay (AK-47 $10,000, Xanax $825k); off by default
       cityPrices: 'Passport=580000', // city shop prices you have confirmed in game, one per line: Name=price
       priceGear: false,         // false = weapons/armour (RW or bonus items vary) are left for you to price
+      refreshSecs: 60,          // re-check each visible item's prices this often (seconds, min 15); 0 = off
       autoFill: false,          // true = put the bazaar price in each Price box as soon as the row loads
       abroadPremium: 0.05,      // abroad must net >= 5% more than the best home option (it costs a flight)
       traderPct: 0,             // e.g. 0.97 if a trader / board buyer pays 97% of market value; 0 = ignore
@@ -267,34 +268,81 @@
     return pageInventory();
   }
 
-  // ---- shared caches (item list for the page session; live prices for 5 minutes)
+  // ---- shared caches. Item list kept 6 h and live prices kept 24 h in Tampermonkey storage,
+  // so they show instantly on the next page load and are then refreshed in the background.
   let itemsPromise = null;
   function getItems(key) {
-    if (!itemsPromise) itemsPromise = api('torn/items', key).then(Core.parseItems).catch(e => { itemsPromise = null; throw e; });
+    if (!itemsPromise) {
+      const saved = store.get('itemsCache');
+      if (saved && saved.t && Date.now() - saved.t < 6 * 3600e3 && Array.isArray(saved.items)) {
+        itemsPromise = Promise.resolve(new Map(saved.items.map(i => [i.id, i])));
+      } else {
+        itemsPromise = api('torn/items', key).then(Core.parseItems).then(m => {
+          store.set('itemsCache', { t: Date.now(), items: [...m.values()] });
+          return m;
+        }).catch(e => { itemsPromise = null; throw e; });
+      }
+    }
     return itemsPromise;
   }
-  const liveCache = new Map();
-  let liveChain = Promise.resolve();
-  function getLive(id, key, force) {
-    const hit = liveCache.get(id);
-    if (!force && hit && Date.now() - hit.t < 300000) return hit.p;
-    // Serialise requests: one item every ~750 ms keeps well under 100 API calls/min
-    const p = liveChain = liveChain.then(async () => {
-      const row = { imLow: null, bzLow: null };
-      try { const r = await api(`market/${id}/itemmarket`, key); row.imLow = Core.lowest(r?.itemmarket?.listings ?? r?.listings); } catch { /* null */ }
-      try { const b = await http(`https://weav3r.dev/api/marketplace/${id}?limit=10`); row.bzLow = Core.lowest(b?.listings); } catch { /* null */ }
-      await sleep(750);
-      return row;
-    });
-    liveCache.set(id, { t: Date.now(), p });
-    return p;
+
+  const liveSaved = (() => { const o = store.get('livePrices'); return o && typeof o === 'object' ? o : {}; })();
+  let saveTimer = null;
+  function saveLive() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const cut = Date.now() - 24 * 3600e3;
+      const keys = Object.keys(liveSaved).filter(k => liveSaved[k][0] >= cut).sort((x, y) => liveSaved[y][0] - liveSaved[x][0]).slice(0, 1500);
+      const out = {}; keys.forEach(k => { out[k] = liveSaved[k]; });
+      store.set('livePrices', out);
+    }, 1000);
+  }
+  // Last known prices for an item (any age), or null
+  function peekLive(id) {
+    const v = liveSaved[id];
+    return v ? { t: v[0], imLow: v[1], bzLow: v[2] } : null;
   }
 
-  let abroadPromise = null, abroadAt = 0;
+  // Rate limiters: Torn API calls at least 700 ms apart (~85 a minute, under Torn's 100),
+  // Weav3r calls 350 ms apart. The two run side by side, so each item takes about 0.7 s.
+  function limiter(gapMs) {
+    let next = 0;
+    return async fn => {
+      const now = Date.now(), at = Math.max(now, next);
+      next = at + gapMs;
+      if (at > now) await sleep(at - now);
+      return fn();
+    };
+  }
+  const tornLimit = limiter(700), weav3rLimit = limiter(350);
+
+  const inFlight = new Map();
+  // Fresh prices if the saved ones are older than maxAgeMs (or force).
+  function getLive(id, key, force, maxAgeMs = 300000) {
+    const have = peekLive(id);
+    if (!force && have && Date.now() - have.t < maxAgeMs) return Promise.resolve(have);
+    if (inFlight.has(id)) return inFlight.get(id);
+    const p = (async () => {
+      const [imLow, bzLow] = await Promise.all([
+        tornLimit(() => api(`market/${id}/itemmarket`, key)).then(r => Core.lowest(r?.itemmarket?.listings ?? r?.listings)).catch(() => null),
+        weav3rLimit(() => http(`https://weav3r.dev/api/marketplace/${id}?limit=10`)).then(b => Core.lowest(b?.listings)).catch(() => null),
+      ]);
+      const row = { imLow, bzLow, t: Date.now() };
+      inFlight.delete(id);
+      if (imLow || bzLow || !have) { liveSaved[id] = [row.t, imLow, bzLow]; saveLive(); return row; }
+      return { ...have, t: row.t };
+    })();
+    inFlight.set(id, p);
+    return p;
+  }
+  const busy = () => inFlight.size > 0;
+
+  let abroadPromise = null, abroadAt = 0, abroadNow = new Map();
   function getAbroad(force) {
     if (!abroadPromise || Date.now() - abroadAt > (force ? 60000 : 600000)) {
       abroadAt = Date.now();
-      abroadPromise = http('https://yata.yt/api/v1/travel/export/').then(Core.parseAbroad).catch(() => new Map());
+      abroadPromise = http('https://yata.yt/api/v1/travel/export/').then(Core.parseAbroad)
+        .then(m => { abroadNow = m; return m; }).catch(() => abroadNow);
     }
     return abroadPromise;
   }
@@ -317,10 +365,10 @@
       });
       const live = new Map();
       let n = 0;
-      for (const i of queue) {
-        n++; log(`Live prices ${n}/${queue.length}: ${items.get(i.id).name}`);
-        live.set(i.id, await getLive(i.id, c.key));
-      }
+      // queue every item at once; the rate limiters space the calls out
+      await Promise.all(queue.map(i => getLive(i.id, c.key).then(v => {
+        live.set(i.id, v); n++; log(`Live prices ${n}/${queue.length}: ${items.get(i.id).name}`);
+      })));
 
       const rows = inv.map(i => Core.decide(i, items.get(i.id), live.get(i.id), c, keepSet, checkSet, abroad.get(i.id)))
         .filter(r => r.mv > 0 || r.npc > 0)
@@ -365,7 +413,7 @@
     return leaves.find(e => e.textContent.trim().toLowerCase().startsWith(lc)) || r.img.parentElement;
   }
 
-  function drawLine(line, d, r) {
+  function drawLine(line, d, r, t) {
     if (d.gear) {
       line.innerHTML = `<span class="tsa-warn">Weapon/armour: RW and bonus items vary, so price this one yourself.</span>` +
         (d.imLow ? ` <span class="tsa-net">Lowest plain listing ${fmt(d.imLow)} (reference only)</span>` : '') +
@@ -386,7 +434,7 @@
       d.trNet ? part('Trade', 'TRADE', d.trNet, d.trNet, false) : '',
     ].filter(Boolean);
     const note = best === 'KEEP' ? '<span class="tsa-warn">KEEP (on your keep list)</span>' : (d.flag ? `<span class="tsa-warn">${d.flag}</span>` : '');
-    const when = `<span class="tsa-net"> · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`;
+    const when = `<span class="tsa-net"> · ${t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''}</span>`;
     line.innerHTML = parts.join(' <span class="tsa-sep">|</span> ') + (note ? ` ${note}` : '') + when;
     line.querySelectorAll('.tsa-fill').forEach(el => el.addEventListener('click', ev => {
       ev.preventDefault(); ev.stopPropagation(); putPrice(r, el.dataset.p);
@@ -411,15 +459,40 @@
       const line = document.createElement('div'); line.className = 'tsa-line'; line.textContent = 'Sell Advisor: checking prices…';
       nameAnchor(r, ref.name).insertAdjacentElement('afterend', line);
 
-      // load (or reload) live prices, redraw the line, and optionally put the bazaar price in the box
-      const load = async (force, fill) => {
-        line.textContent = 'Sell Advisor: checking prices…';
-        const [live, abroad] = await Promise.all([getLive(r.id, c.key, force), getAbroad(force)]);
+      // Draw from saved prices straight away, then fetch fresh ones if they are stale (or forced).
+      // The Price box is only changed by ↻, by auto-fill, or when it still holds the price we put there,
+      // so a price you typed yourself is never overwritten.
+      const entry = { r, line, t: 0, lastFill: null };
+      const noLive = (/^(primary|secondary|melee|defensive)$/i.test(ref.type || '') && !c.priceGear) || keepSet.has((ref.name || '').toLowerCase());
+      const show = (live, abroad, fill) => {
         const d = Core.decide({ id: r.id, qty: r.qty }, ref, live, c, keepSet, checkSet, abroad.get(r.id));
-        drawLine(line, d, r);
-        if (fill && !d.gear && d.action !== 'KEEP') putPrice(r, d.bzPrice);
+        drawLine(line, d, r, live?.t);
+        entry.t = live?.t || 0;
+        if (!live) line.insertAdjacentHTML('beforeend', ' <span class="tsa-net">estimate, live prices loading…</span>');
+        if (!d.gear && d.action !== 'KEEP' && d.bzPrice && r.priceInput && document.contains(r.priceInput)) {
+          const cur = String(r.priceInput.value || '').replace(/[^\d]/g, '');
+          const ours = entry.lastFill != null && cur === String(entry.lastFill);
+          if (fill || ours || (c.autoFill && !cur)) { putPrice(r, d.bzPrice); entry.lastFill = d.bzPrice; }
+        }
         return d;
       };
+      const load = async (force, fill) => {
+        getAbroad(false); // starts loading; first paint does not wait for it
+        const abroad = abroadNow;
+        const old = peekLive(r.id);
+        // Weapons/armour and keep-list items need no live prices: draw them and stop.
+        if (noLive) { show(old, abroad, false); entry.t = Infinity; return; }
+        // Draw at once: saved prices if we have them, otherwise a market-value estimate.
+        show(old, abroad, false);
+        const stale = !old || Date.now() - old.t > Math.max(15, +c.refreshSecs || 60) * 1000;
+        if (!force && !stale) return;
+        if (old) line.insertAdjacentHTML('beforeend', ' <span class="tsa-net">updating…</span>');
+        // load visible rows first: rows lower down wait their turn in the rate limiter
+        const live = await getLive(r.id, c.key, true);
+        return show(live, await getAbroad(force), fill);
+      };
+      entry.load = load;
+      rowRegistry.push(entry);
 
       // ↻ button beside the Price box: fetch fresh prices, then type the bazaar price into the box
       if (r.priceInput && !r.row.querySelector('.tsa-ref')) {
@@ -433,8 +506,21 @@
         });
         r.priceInput.insertAdjacentElement('afterend', b);
       }
-      load(false, !!c.autoFill);
+      load(false, false);
     }
+  }
+
+  // Background refresh: every 3 s, if nothing is loading, refresh the visible row with the oldest prices
+  // once they are older than "refreshSecs". About 20 items a minute at most.
+  const rowRegistry = [];
+  function startAutoRefresh() {
+    setInterval(() => {
+      const c = cfg(); const secs = +c.refreshSecs || 0;
+      if (!secs || !isBazaarAdd() || busy() || document.hidden) return;
+      for (let i = rowRegistry.length - 1; i >= 0; i--) if (!document.contains(rowRegistry[i].line)) rowRegistry.splice(i, 1);
+      const due = rowRegistry.filter(e => Date.now() - e.t > Math.max(15, secs) * 1000).sort((x, y) => x.t - y.t)[0];
+      if (due) due.load(true, false);
+    }, 3000);
   }
 
   function watchBazaar() {
@@ -501,6 +587,7 @@
       ['cityPrices', 'City shop prices you have confirmed (Name=price, one per line)', 'textarea'],
       ['useApiCity', 'Also use the API city price for other items (true/false; often wrong)', 'text'],
       ['priceGear', 'Price weapons/armour by item type anyway (true/false; RW items will be wrong)', 'text'],
+      ['refreshSecs', 'Re-check each visible item every (seconds, min 15; 0 = off)', 'number'],
       ['autoFill', 'Auto-fill bazaar price when a row loads (true/false)', 'text'],
       ['abroadPremium', 'Abroad must beat home by (0.05 = 5%)', 'number'],
       ['traderPct', 'Trader / board buyer pays (0.97 = 97% of MV; 0 = off)', 'number'],
@@ -561,4 +648,5 @@
 
   buildUI();
   watchBazaar();
+  startAutoRefresh();
 })();
