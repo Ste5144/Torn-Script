@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Archer Mining Co Advisor
 // @namespace    sterlingarcher.torn
-// @version      2.5.5
+// @version      2.5.6
 // @description  Display-only company advisor for a Mining Corporation: simple mode for a new director (next move, problems, owner summary, trains), built-in guide, house-rule checks (price, ads, wages, Mine Engineer, TCP/TGP boosts, bank floor), owner summary and an owner watch mode, daily briefing with a recommended next move, staff allocation by total EE, role-mix planner (how many Sales Executives vs Mill Operators), EE-based production with stock runway, train planner, staff health and a best-guess setup model. Reads the Torn API with your Limited key only when you open or refresh the panel.
 // @match        https://www.torn.com/companies.php*
 // @match        https://www.torn.com/joblist.php*
@@ -716,6 +716,9 @@ function hungarian(c) {
     const addDays = +cfg.addSeDays || 60;   // only add a seller when stock covers this many days
     // The production fix, worked out once so a "hold" can still name who moves next.
     const fixShort = () => {
+      const ws = weakSupport();
+      if (ws && ws.sub) return { move: `Swap ${esc(ws.bad.name)} (${ROLE_NAMES[ws.role]}, ${ws.bad.total || '?'} EE${ws.days != null && ws.days >= 2 ? ', inactive ' + ws.days + ' days' : ''}) with ${esc(ws.sub.e.name)} (Mill Operator, about ${ws.sub.v} EE as ${ROLE_NAMES[ws.role]}).`,
+        why: `A weak ${ROLE_NAMES[ws.role]} costs production; fix that before cutting a seller. Replace ${esc(ws.bad.name)} with an active hire if they don't come back. Recheck in 2 days.` };
       if (!me) {
         // With 5+ Sales Executives, fill the Mine Engineer from the weakest seller: same stats (intelligence, endurance),
         // keeps every Mill Operator and brings sales and production close to balance in one move.
@@ -874,8 +877,25 @@ function hungarian(c) {
       return { name: m[1].trim(), wage: v };
     }).filter(Boolean);
   }
+  // A support role (not SE/Secretary/MO) held by someone inactive or well below standard drags production;
+  // swapping in the best Mill Operator for that role is a one-for-one move.
+  function weakSupport() {
+    const b = curB(), now = Date.now() / 1000;
+    const sup = ['production foreman', 'mine engineer', 'electrician'];
+    const bad = data.emps.filter(e => sup.includes(norm(e.position)) && !isLocked(e) &&
+      ((+(e.eff && e.eff.inactivity) || 0) <= -20 || (e.total && e.total < 100) || (e.lastTs && now - e.lastTs > 3 * 86400)))
+      .sort((a, c) => (a.total || 0) - (c.total || 0))[0];
+    if (!bad) return null;
+    const role = norm(bad.position);
+    const sub = data.emps.filter(e => norm(e.position) === 'mill operator' && !isLocked(e) && !(e.lastTs && now - e.lastTs > 2 * 86400))
+      .map(e => ({ e, v: tot(e, role, b) || 0 })).sort((x, y) => y.v - x.v)[0];
+    const days = bad.lastTs ? Math.floor((now - bad.lastTs) / 86400) : null;
+    return { bad, role, sub, days };
+  }
   function houseChecks() {
     const hr = cfg.house, out = [];
+    const ws = weakSupport();
+    if (ws) out.push({ ok: false, text: `${esc(ws.bad.name)} (${ROLE_NAMES[ws.role]}) is at ${ws.bad.total || '?'} EE${ws.days != null && ws.days >= 2 ? `, last active ${ws.days} days ago` : ''}. ${ws.sub ? `Swap with ${esc(ws.sub.e.name)} (Mill Operator, about ${ws.sub.v} EE as ${ROLE_NAMES[ws.role]})` : 'Replace them'}, and replace ${esc(ws.bad.name)} if they stay inactive.` });
     const cnt = r => data.emps.filter(e => norm(e.position) === r).length;
     if (data.price && Math.round(data.price) !== Math.round(hr.price)) out.push({ ok: false, text: `Price is $${t(data.price)}; house price is $${t(hr.price)}. Change it back unless you are running an agreed test.` });
     else out.push({ ok: true, text: `Price $${t(data.price)} (house price).` });

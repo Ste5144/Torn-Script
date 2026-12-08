@@ -40,6 +40,7 @@ Make role changes in small steps and check the next day's income before making m
 
 | Version | Date | Change |
 |---|---|---|
+| 2.5.6 | 8 Dec 2026 | Flags a Production Foreman, Mine Engineer or Electrician who is inactive (3+ days or inactivity -20 or worse) or under 100 EE, and names the best active Mill Operator to swap in. When stock is running out, that swap is now suggested before cutting a Sales Executive. |
 | 2.5.5 | 27 Nov 2026 | New setting **Add a Sales Executive above (days of stock)**, default **60** (was a fixed 25), so a balanced setup is left alone instead of cycling to sell down spare stock. **Act when stock runs out within (days)** (default 14) is now in Settings too. Guide and hold messages show the current values. |
 | 2.5.4 | 26 Nov 2026 | Fixes a wrong "add a Sales Executive" right after a role change. A change made since the last daily run now gives a Hold (3 days) naming the old and new setup. Each day keeps the setup that actually ran at 18:10 TCT, so a later change that day isn't credited with its results. The advisor never adds a seller on the model's estimate alone: with too little logged history it says Hold and suggests importing records. |
 | 2.5.3 | 26 Nov 2026 | A "hold" now still names the planned move (e.g. who goes to Mine Engineer next). The first logged day on a new device or browser is no longer mistaken for a setup change, which had caused a false hold with no name. |
