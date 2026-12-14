@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Quick Mail Lite (PDA)
 // @namespace    sterlingarcher.torn
-// @version      1.0.0
+// @version      1.0.1
 // @description  Small Torn PDA version of Quick Mail. ✉ after player names opens compose with your recruitment subject and image filled in. You press Send.
 // @author       SterlingArcher
 // @match        https://www.torn.com/*
@@ -21,15 +21,24 @@
   const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-  const st = document.createElement('style');
-  st.textContent = '.tqml{margin-left:4px;padding:0 4px;font-size:12px;border-radius:3px;background:#555;color:#fff!important;text-decoration:none!important}.tqml.ok{background:#2e7d32}';
-  document.head.appendChild(st);
+  let badge = null, count = 0;
+  function setup() {
+    const st = document.createElement('style');
+    st.textContent = '.tqml{margin-left:4px;padding:0 4px;font-size:12px;border-radius:3px;background:#555;color:#fff!important;text-decoration:none!important}.tqml.ok{background:#2e7d32}' +
+      '#tqml-b{position:fixed;left:6px;bottom:70px;z-index:99999;background:#222;color:#c9a227;border:1px solid #c9a227;border-radius:4px;padding:2px 6px;font:11px Arial,sans-serif;opacity:.85}';
+    document.head.appendChild(st);
+    badge = document.createElement('div');
+    badge.id = 'tqml-b';
+    badge.title = 'Quick Mail Lite: tap to hide';
+    badge.onclick = () => badge.remove();
+    document.body.appendChild(badge);
+  }
 
   function decorate() {
     const log = get(LOG) || {};
     document.querySelectorAll('a[href*="profiles.php?XID="]:not([data-tqml])').forEach(a => {
       a.setAttribute('data-tqml', '1');
-      if (a.closest('#chatRoot,[class*="chat"]')) return;
+      if (a.closest('#chatRoot,[class*="chat-box"],[class*="chat_"]')) return;
       const img = a.querySelector('img');
       if (img && !a.textContent.trim() && img.height > 30) return; // skip avatars
       const id = (a.href.match(/XID=(\d+)/) || [])[1];
@@ -40,7 +49,9 @@
       i.href = 'https://www.torn.com/messages.php#/p=compose&XID=' + id;
       i.onclick = () => { const l = get(LOG) || {}; l[id] = Date.now(); put(LOG, l); put(PEND, { id, t: Date.now() }); };
       a.after(i);
+      count++;
     });
+    if (badge) badge.textContent = '✉ QM 1.0.1: ' + count;
   }
 
   function setVal(el, v) {
@@ -75,10 +86,14 @@
     }, 500);
   }
 
-  prefill();
-  window.addEventListener('hashchange', prefill);
-  decorate();
-  let q = 0;
-  new MutationObserver(() => { if (!q) q = setTimeout(() => { q = 0; decorate(); }, 400); })
-    .observe(document.body, { childList: true, subtree: true });
+  function start() {
+    setup();
+    prefill();
+    window.addEventListener('hashchange', prefill);
+    decorate();
+    let q = 0;
+    new MutationObserver(() => { if (!q) q = setTimeout(() => { q = 0; decorate(); }, 400); })
+      .observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();
