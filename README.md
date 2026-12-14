@@ -193,6 +193,7 @@ Torn PDA does not auto-update: paste the new code from the Install link after ea
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.2 | 15 Dec 2026 | Status badge moved to the top left so PDA's toolbars don't cover it. |
 | 1.0.1 | 15 Dec 2026 | Waits for the page if PDA injects early; narrower chat filter; small status badge (bottom left) showing how many icons were added. |
 | 1.0.0 | 15 Dec 2026 | First version. |
 

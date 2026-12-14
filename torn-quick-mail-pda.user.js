@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Quick Mail Lite (PDA)
 // @namespace    sterlingarcher.torn
-// @version      1.0.1
+// @version      1.0.2
 // @description  Small Torn PDA version of Quick Mail. ✉ after player names opens compose with your recruitment subject and image filled in. You press Send.
 // @author       SterlingArcher
 // @match        https://www.torn.com/*
@@ -25,7 +25,7 @@
   function setup() {
     const st = document.createElement('style');
     st.textContent = '.tqml{margin-left:4px;padding:0 4px;font-size:12px;border-radius:3px;background:#555;color:#fff!important;text-decoration:none!important}.tqml.ok{background:#2e7d32}' +
-      '#tqml-b{position:fixed;left:6px;bottom:70px;z-index:99999;background:#222;color:#c9a227;border:1px solid #c9a227;border-radius:4px;padding:2px 6px;font:11px Arial,sans-serif;opacity:.85}';
+      '#tqml-b{position:fixed;left:6px;top:90px;z-index:99999;background:#222;color:#c9a227;border:1px solid #c9a227;border-radius:4px;padding:2px 6px;font:11px Arial,sans-serif;opacity:.85}';
     document.head.appendChild(st);
     badge = document.createElement('div');
     badge.id = 'tqml-b';
@@ -51,7 +51,7 @@
       a.after(i);
       count++;
     });
-    if (badge) badge.textContent = '✉ QM 1.0.1: ' + count;
+    if (badge) badge.textContent = '✉ QM 1.0.2: ' + count;
   }
 
   function setVal(el, v) {
