@@ -13,6 +13,7 @@ Tampermonkey userscripts for Torn City (torn.com). All scripts are display-only:
 | Mission Mod Checker | Missions page (`page.php?sid=missions`) | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-mission-mod-checker.user.js) |
 | High-Low Helper | Casino High-Low (`page.php?sid=highlow`) | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-highlow-helper.user.js) |
 | Quick Mail | Any Torn page with player names | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail.user.js) |
+| Quick Mail Lite (PDA) | Any Torn page with player names | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail-pda.user.js) |
 | War Board | Faction pages (`factions.php`) | Public (+ FFScouter key) | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/archer-war-board.user.js) |
 | Bazaar Scalper | Any player's bazaar (`bazaar.php`); Deals tab also on the Item Market | Public | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-bazaar-scalper.user.js) |
 | Sell Advisor | Your bazaar's Add items page; panel on Items and Bazaar | Limited | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-sell-advisor.user.js) |
@@ -183,6 +184,16 @@ Adds a small mail icon (✉) after player names across Torn. Clicking it opens T
 | 1.1.0 | 16 Nov 2026 | Pre-fills the subject and message (recruitment image) when you open compose from the icon. Falls back to copy buttons if the fields can't be found. |
 | 1.0.1 | 16 Nov 2026 | Icons also show on names drawn as honor bar images; avatars still skipped. |
 | 1.0.0 | 16 Nov 2026 | First version. |
+
+## Quick Mail Lite (PDA)
+
+A cut-down Quick Mail (about 4 KB) for pasting into Torn PDA. Same ✉ icon after player names and the same pre-filled subject and recruitment image (`SUBJECT`, `IMAGE`, `FOOTER` at the top). Opens compose in the same tab, which suits PDA. Icon turns green once you have mailed that player from this device. If the fields can't be found, a box shows the image link to copy. Never sends or clicks anything.
+
+Torn PDA does not auto-update: paste the new code from the Install link after each change. Don't run it alongside full Quick Mail, or you'll get two icons.
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.0 | 15 Dec 2026 | First version. |
 
 ## War Board
 
