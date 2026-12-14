@@ -1,6 +1,6 @@
 # Torn-Script
 
-Tampermonkey userscripts for Torn City (torn.com). All scripts are display-only: they never click, submit or change anything in the game. Where a script uses the Torn API it reads only data your own key allows, and the key is stored in Tampermonkey on your browser, never in this repository.
+Tampermonkey userscripts for Torn City (torn.com). All scripts are display-only: they never click, submit or change anything in the game. The one exception is the Recruitment Console, which can open, fill in and send a chat message, one tap per step (see its section). Where a script uses the Torn API it reads only data your own key allows, and the key is stored in Tampermonkey on your browser, never in this repository.
 
 ## Scripts
 
@@ -14,6 +14,8 @@ Tampermonkey userscripts for Torn City (torn.com). All scripts are display-only:
 | High-Low Helper | Casino High-Low (`page.php?sid=highlow`) | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-highlow-helper.user.js) |
 | Quick Mail | Any Torn page with player names | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail.user.js) |
 | Quick Mail Lite (PDA) | Any Torn page with player names | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail-pda.user.js) |
+| Recruitment Console | Company and job pages (`companies.php`, `jobs.php`, `joblist.php`) | Public (data server) + optional custom key (staff benchmark) | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/archer-recruitment-console.user.js) |
+| Recruitment Console (PDA) | Same pages, phone layout | Same as above | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/archer-recruitment-console-pda.user.js) |
 | War Board | Faction pages (`factions.php`) | Public (+ FFScouter key) | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/archer-war-board.user.js) |
 | Bazaar Scalper | Any player's bazaar (`bazaar.php`); Deals tab also on the Item Market | Public | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-bazaar-scalper.user.js) |
 | Sell Advisor | Your bazaar's Add items page; panel on Items and Bazaar | Limited | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-sell-advisor.user.js) |
@@ -200,6 +202,30 @@ Torn PDA does not auto-update: paste the new code from the Install link after ea
 | 1.0.2 | 15 Dec 2026 | Status badge moved to the top left so PDA's toolbars don't cover it. |
 | 1.0.1 | 15 Dec 2026 | Waits for the page if PDA injects early; narrower chat filter; small status badge (bottom left) showing how many icons were added. |
 | 1.0.0 | 15 Dec 2026 | First version. |
+
+## Recruitment Console
+
+A modified version of BBSmalls' [Employee Recruitment Console](https://greasyfork.org/scripts/599365), hosted here with his agreement. It lists players with 5,000+ total working stats who are unemployed or in a city job, from a candidate database BBSmalls runs at bluefoxenterprises.net, and helps you message them. Teal **⛏ Recruit** button, bottom left.
+
+- **Candidates**: search, Unemployed and City job filters, badges, last active, last messaged. **✕** hides a player for good.
+- **Staff benchmark** (optional): a custom Torn API key with company employees access loads your staff's working stats and shows each candidate against your weakest employee (**vs weakest**, and a **Beats weakest** filter). That key stays in your browser and only goes to api.torn.com.
+- **Chat**: one tap per action. **Chat** opens Torn's chat, **Paste** fills in your template, **Send** presses Enter once, **Close** closes it. Players who don't talk to strangers are detected and hidden.
+- **Templates**: placeholders `{name}` and `{stats}`, with a live preview.
+
+Not display-only. Each tap does a single action on the page you are viewing, which is within Torn's "one click = one action" rule; don't change it so one tap does more.
+
+**Data server key**: the candidate list needs a **Public** key connected to bluefoxenterprises.net, a third-party server. That server does not support HTTPS, so you must tick **Allow HTTP fallback**, and the key is then sent unencrypted. Use a dedicated Public key, never a Limited or Full one. **Opt in** (off by default) lets the server store your key and use it to help build the shared list.
+
+Use the desktop version in Tampermonkey or the PDA version on your phone, not both on one device. Torn PDA does not auto-update: paste the new code from the Install link after each change.
+
+| Version | Date | Change |
+|---|---|---|
+| 3.2.1 / PDA 3.3.0 | 15 Dec 2026 | First version on GitHub. PDA edition: full-screen panel sized for 390px, candidate cards with large buttons, sort menu, and a bar at the top or bottom of the screen during a chat so Torn's chat window stays visible. |
+| 3.2.0 | 11 Dec 2026 | Compact layout under 470px; opt-in to key storage saved in Settings. |
+| 3.1.2 | 11 Dec 2026 | Detects and closes chats with players who don't talk to strangers. |
+| 3.1.1 | 11 Dec 2026 | Send button restored (one Enter press per tap, checks the message went). |
+| 3.1.0 | 11 Dec 2026 | New layout matching Archer Mining Co Advisor: tabs, summary tiles, live search, template preview. |
+| 3.0.0 | 11 Dec 2026 | HTTPS first, key storage off by default, server text escaped, staff benchmark, Hide button, `{name}` and `{stats}` placeholders. Based on BBSmalls' v2.43.32. |
 
 ## War Board
 
