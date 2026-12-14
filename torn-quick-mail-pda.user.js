@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Torn Quick Mail Lite (PDA)
 // @namespace    sterlingarcher.torn
-// @version      1.0.2
-// @description  Small Torn PDA version of Quick Mail. ✉ after player names opens compose with your recruitment subject and image filled in. You press Send.
+// @version      1.1.0
+// @description  Small Torn PDA recruiting script. ✉ after player names opens compose with your recruitment mail filled in. "Find candidates" lists players on the page who are not in a company and were active recently. You press Send.
 // @author       SterlingArcher
 // @match        https://www.torn.com/*
 // @grant        none
@@ -11,49 +11,134 @@
 // @updateURL    https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail-pda.user.js
 // @downloadURL  https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-quick-mail-pda.user.js
 // ==/UserScript==
-// Never sends or clicks anything. No API key. Edit the three lines below to change the mail.
+// Never sends or clicks anything in the game. Reads public profile data only (job, level, last action).
+// Key: Torn PDA fills in its own key below; elsewhere, tap ⚙ and paste a Public key (stored on this device only).
 (function () {
   'use strict';
+  const V = '1.1.0';
   const SUBJECT = 'Quick Message from our sponsor: TWGSA  Wait!';
   const IMAGE = 'https://raw.githubusercontent.com/Ste5144/Torn-Script/main/images/archer-mining-recruitment-ad.png';
   const FOOTER = ''; // optional text line under the image
-  const LOG = 'tqml_log', PEND = 'tqml_pend';
+  const MIN_LEVEL = 10;      // candidates must be at least this level
+  const MAX_IDLE_H = 24;     // and active within this many hours
+  const PDA_KEY = '###PDA-APIKEY###';
+
+  const LOG = 'tqml_log', PEND = 'tqml_pend', CACHE = 'tqml_cache', KEYS = 'tqml_key';
   const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const key = () => (PDA_KEY.indexOf('#') < 0 ? PDA_KEY : get(KEYS) || '');
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const mailUrl = id => 'https://www.torn.com/messages.php#/p=compose&XID=' + id;
+  const markMailed = id => { const l = get(LOG) || {}; l[id] = Date.now(); put(LOG, l); put(PEND, { id, t: Date.now() }); };
 
-  let badge = null, count = 0;
+  let badge, panel, count = 0, shown = -1, ids = new Set(), scanning = false;
+
   function setup() {
     const st = document.createElement('style');
-    st.textContent = '.tqml{margin-left:4px;padding:0 4px;font-size:12px;border-radius:3px;background:#555;color:#fff!important;text-decoration:none!important}.tqml.ok{background:#2e7d32}' +
-      '#tqml-b{position:fixed;left:6px;top:90px;z-index:99999;background:#222;color:#c9a227;border:1px solid #c9a227;border-radius:4px;padding:2px 6px;font:11px Arial,sans-serif;opacity:.85}';
+    st.textContent =
+      '.tqml{margin-left:4px;padding:0 4px;font-size:12px;border-radius:3px;background:#555;color:#fff!important;text-decoration:none!important}.tqml.ok{background:#2e7d32}' +
+      '#tqml-b{position:fixed;left:6px;top:90px;z-index:99999;background:#222;color:#c9a227;border:1px solid #c9a227;border-radius:4px;padding:3px 6px;font:12px Arial,sans-serif}' +
+      '#tqml-b span{margin-left:8px;text-decoration:underline;cursor:pointer}' +
+      '#tqml-p{position:fixed;left:6px;right:6px;top:120px;max-height:60vh;overflow:auto;z-index:99999;background:#1b1b1b;color:#ddd;border:1px solid #c9a227;border-radius:4px;font:12px Arial,sans-serif;padding:6px}' +
+      '#tqml-p table{width:100%;border-collapse:collapse}#tqml-p td{padding:4px 3px;border-top:1px solid #333}#tqml-p a{color:#8ab4f8}' +
+      '#tqml-p .m{background:#555;color:#fff;padding:2px 8px;border-radius:3px;text-decoration:none}#tqml-p .m.ok{background:#2e7d32}';
     document.head.appendChild(st);
     badge = document.createElement('div');
     badge.id = 'tqml-b';
-    badge.title = 'Quick Mail Lite: tap to hide';
-    badge.onclick = () => badge.remove();
     document.body.appendChild(badge);
+  }
+
+  function drawBadge() {
+    badge.innerHTML = '✉ QM ' + V + ': ' + count + '<span id="tqml-f">Find candidates</span><span id="tqml-k">⚙</span><span id="tqml-x">✕</span>';
+    badge.querySelector('#tqml-f').onclick = openPanel;
+    badge.querySelector('#tqml-k').onclick = () => {
+      const k = prompt('Public API key (stored on this device only). Torn PDA users can leave this blank.', get(KEYS) || '');
+      if (k !== null) put(KEYS, k.trim());
+    };
+    badge.querySelector('#tqml-x').onclick = () => { badge.remove(); if (panel) panel.remove(); };
   }
 
   function decorate() {
     const log = get(LOG) || {};
     document.querySelectorAll('a[href*="profiles.php?XID="]:not([data-tqml])').forEach(a => {
       a.setAttribute('data-tqml', '1');
-      if (a.closest('#chatRoot,[class*="chat-box"],[class*="chat_"]')) return;
+      if (a.closest('#chatRoot,[class*="chat-box"],[class*="chat_"],#tqml-p')) return;
       const img = a.querySelector('img');
       if (img && !a.textContent.trim() && img.height > 30) return; // skip avatars
       const id = (a.href.match(/XID=(\d+)/) || [])[1];
       if (!id) return;
+      ids.add(id);
       const i = document.createElement('a');
       i.className = 'tqml' + (log[id] ? ' ok' : '');
       i.textContent = '✉';
-      i.href = 'https://www.torn.com/messages.php#/p=compose&XID=' + id;
-      i.onclick = () => { const l = get(LOG) || {}; l[id] = Date.now(); put(LOG, l); put(PEND, { id, t: Date.now() }); };
+      i.href = mailUrl(id);
+      i.onclick = () => markMailed(id);
       a.after(i);
       count++;
     });
-    if (badge) badge.textContent = '✉ QM 1.0.2: ' + count;
+    if (badge && count !== shown) { shown = count; drawBadge(); }
   }
 
+  // ---------- Candidates ----------
+  function isCandidate(p) {
+    const idleH = (Date.now() / 1000 - (p.la || 0)) / 3600;
+    return !p.co && p.lv >= MIN_LEVEL && idleH <= MAX_IDLE_H;
+  }
+
+  function openPanel() {
+    if (!key()) { alert('Tap ⚙ and paste a Public API key first.'); return; }
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'tqml-p';
+      document.body.appendChild(panel);
+    }
+    panel.style.display = '';
+    renderPanel('Checking…');
+    scan();
+  }
+
+  function renderPanel(status) {
+    const cache = get(CACHE) || {}, log = get(LOG) || {};
+    const rows = [...ids].map(id => cache[id] && Object.assign({ id }, cache[id])).filter(p => p && isCandidate(p))
+      .sort((a, b) => b.lv - a.lv);
+    panel.innerHTML = '<b style="color:#c9a227">Candidates (' + rows.length + ')</b> <small>not in a company, level ' + MIN_LEVEL +
+      '+, active in last ' + MAX_IDLE_H + 'h</small> <a href="#" id="tqml-c" style="float:right">close</a><br><small>' + esc(status) + '</small>' +
+      '<table>' + rows.map(p => {
+        const h = Math.round((Date.now() / 1000 - p.la) / 3600);
+        return '<tr><td><a href="https://www.torn.com/profiles.php?XID=' + p.id + '">' + esc(p.n) + '</a><br><small>Lv ' + p.lv + ' · ' + esc(p.job || 'None') +
+          ' · ' + (h < 1 ? 'active now' : h + 'h ago') + '</small></td><td style="text-align:right"><a class="m' + (log[p.id] ? ' ok' : '') +
+          '" data-id="' + p.id + '" href="' + mailUrl(p.id) + '">✉</a></td></tr>';
+      }).join('') + '</table>' + (rows.length ? '' : '<small>None yet. Open a page with lots of players (a user search, an online list, a faction member list) and tap Find candidates again.</small>');
+    panel.querySelector('#tqml-c').onclick = e => { e.preventDefault(); panel.style.display = 'none'; };
+    panel.querySelectorAll('.m').forEach(m => { m.onclick = () => markMailed(m.dataset.id); });
+  }
+
+  async function scan() {
+    if (scanning) return;
+    scanning = true;
+    const cache = get(CACHE) || {}, now = Date.now();
+    const todo = [...ids].filter(id => !cache[id] || now - cache[id].t > 6 * 3600 * 1000).slice(0, 90);
+    for (let n = 0; n < todo.length; n++) {
+      const id = todo[n];
+      try {
+        const r = await fetch('https://api.torn.com/user/' + id + '?selections=profile&key=' + encodeURIComponent(key()));
+        const d = await r.json();
+        if (d.error) {
+          renderPanel('API error: ' + d.error.error + (d.error.code === 5 ? ' (too many requests; try again in a minute)' : ''));
+          scanning = false; return;
+        }
+        const j = d.job || {};
+        cache[id] = { n: d.name, lv: d.level, la: (d.last_action || {}).timestamp, co: j.company_id || 0, job: j.job, t: Date.now() };
+        put(CACHE, cache);
+      } catch (e) { /* network hiccup: skip this one */ }
+      renderPanel('Checked ' + (n + 1) + ' of ' + todo.length + (todo.length === 90 ? ' (90 per tap to stay inside the API limit)' : ''));
+      await new Promise(res => setTimeout(res, 700));
+    }
+    renderPanel(todo.length ? 'Done.' : 'All players on this page already checked in the last 6 hours.');
+    scanning = false;
+  }
+
+  // ---------- Pre-fill on the compose page ----------
   function setVal(el, v) {
     const p = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(p, 'value').set.call(el, v);
@@ -65,7 +150,7 @@
     const p = get(PEND);
     if (!p || Date.now() - p.t > 120000) return;
     localStorage.removeItem(PEND);
-    const html = '<img src="' + IMAGE + '" alt="Now hiring">' + (FOOTER ? '<br>' + FOOTER : '');
+    const html = '<img src="' + IMAGE + '" alt="Now hiring">' + (FOOTER ? '<br>' + esc(FOOTER) : '');
     let s = false, b = false, n = 0;
     const t = setInterval(() => {
       n++;
