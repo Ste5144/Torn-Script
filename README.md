@@ -189,12 +189,13 @@ Adds a small mail icon (✉) after player names across Torn. Clicking it opens T
 
 A cut-down Quick Mail (about 9 KB) for pasting into Torn PDA, with a candidate finder. Same ✉ icon after player names and the same pre-filled subject and recruitment image (`SUBJECT`, `IMAGE`, `FOOTER` at the top). Opens compose in the same tab, which suits PDA. Icon turns green once you have mailed that player from this device. If the fields can't be found, a box shows the image link to copy. Never sends or clicks anything.
 
-**Find candidates** (on the gold badge, top left): checks every player linked on the page you're viewing through the Torn API (public profile: job, level, last action) and lists those not in a company, level 10+ and active in the last 24 hours (`MIN_LEVEL`, `MAX_IDLE_H`). Each row has a ✉ button. Up to 90 players per tap, one request every 0.7 s, results cached for 6 hours. Best used on a user search, an online list or a faction member list. Key: Torn PDA supplies its own key automatically; in a browser, tap ⚙ and paste a Public key (stored on that device only). Working stats are private, so ask candidates for theirs.
+**Find candidates** (on the gold badge, top left): checks every player linked on the page you're viewing through the Torn API (public profile: job, level, last action) and lists those not in a company, level 10+ and active in the last 24 hours (`MIN_LEVEL`, `MAX_IDLE_H`). Each row has a ✉ button. Up to 90 players per tap, one request every 0.7 s, results cached for 6 hours. Best used on a user search, an online list or a faction member list. Key: Torn PDA supplies its own key automatically; in a browser, the panel asks for a Public key (stored on that device only). Working stats are private, so ask candidates for theirs.
 
 Torn PDA does not auto-update: paste the new code from the Install link after each change. Don't run it alongside full Quick Mail, or you'll get two icons.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.1.1 | 15 Dec 2026 | Bigger, spaced-out badge buttons for phones (a tap on Find candidates was hitting close); no pop-up boxes, which PDA can block: key entry and messages now show in the panel. |
 | 1.1.0 | 15 Dec 2026 | Find candidates panel: lists players on the page who are not in a company, level 10+, active in the last 24 h, each with a ✉ button. |
 | 1.0.2 | 15 Dec 2026 | Status badge moved to the top left so PDA's toolbars don't cover it. |
 | 1.0.1 | 15 Dec 2026 | Waits for the page if PDA injects early; narrower chat filter; small status badge (bottom left) showing how many icons were added. |
