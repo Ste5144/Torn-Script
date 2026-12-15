@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Employee Recruitment Console PDA (SterlingArcher edit)
 // @namespace    sterlingarcher.torn
-// @version      3.3.2
+// @version      3.3.3
 // @description  Phone and TornPDA version: full-screen recruitment list sized for a 390px screen, large tap targets, and a docked bar while you chat. Based on BBSmalls' Employee Recruitment Console.
 // @author       BBSmalls [3908857], modified for SterlingArcher
 // @match        https://www.torn.com/companies.php*
@@ -30,12 +30,14 @@
  * 3.3.1: Paste and Send no longer put the cursor in Torn's chat box (that opened the keyboard and pushed the chat
  *        over the console); the console sits on the top layer and follows the visible area when a keyboard is open.
  * 3.3.2: closes the phone keyboard after Chat, Paste and Send if Torn puts the cursor in the chat box; version shown on the bar and in Settings.
+ * 3.3.3: console uses the browser's top layer (above Torn's chat); chat box set to show no keyboard while the console
+ *        drives it (tap the box yourself to type); keyboard setting restored on Close.
  * Do not run this and the desktop version at the same time on the same device.
  */
 
 (function () {
     'use strict';
-    const VERSION = '3.3.2';
+    const VERSION = '3.3.3';
 
     // ---------- Compatibility: Tampermonkey, TornPDA, or plain browser ----------
     function gmGetValue(k, d) {
@@ -317,6 +319,27 @@
         return !!btn;
     }
 
+    // Torn puts the cursor back in its chat box, so blurring alone doesn't keep the keyboard down.
+    // inputmode="none" tells the phone not to show a keyboard for that box. Tapping the box yourself
+    // switches the keyboard back on, so you can still edit the message.
+    function quietKeyboard(ta) {
+        if (!ta) return;
+        if (!ta.hasAttribute('data-erc-im')) {
+            ta.setAttribute('data-erc-im', ta.getAttribute('inputmode') ?? '');
+            ta.setAttribute('inputmode', 'none');
+            ta.addEventListener('pointerdown', () => restoreKeyboard(ta, true), { once: true });
+        }
+        ta.blur();
+    }
+    function restoreKeyboard(ta, refocus) {
+        if (!ta || !ta.hasAttribute('data-erc-im')) return;
+        const old = ta.getAttribute('data-erc-im');
+        ta.removeAttribute('data-erc-im');
+        if (old) ta.setAttribute('inputmode', old); else ta.removeAttribute('inputmode');
+        if (refocus) setTimeout(() => ta.focus(), 0);
+    }
+    const chatTextarea = id => { const w = findOpenChatWindow(id); return w ? w.querySelector('textarea') : null; };
+
     function dropKeyboard() {
         const a = document.activeElement;
         if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && !a.closest('#erc')) a.blur();
@@ -543,6 +566,7 @@
                 const txt = (w.innerText || '').toLowerCase();
                 blocked = txt.includes(BLOCKED_TEXT) || txt.includes('chat disabled');
             }
+            quietKeyboard(w && w.querySelector('textarea'));
             dropKeyboard(); setTimeout(dropKeyboard, 300);
             const lastMsg = scraped || (player && player.lastMessagedTimestamp) || null;
             if (player) {
@@ -569,7 +593,7 @@
             gmSetClipboard(text);
             const w = findOpenChatWindow(id);
             const ta = w && w.querySelector('textarea');
-            if (ta) setTextareaValue(ta, text);
+            if (ta) { quietKeyboard(ta); setTextareaValue(ta, text); quietKeyboard(ta); }
             dropKeyboard(); setTimeout(dropKeyboard, 150); setTimeout(dropKeyboard, 500);
             if (ta) {
                 setStatus('Message pasted. Check it, then click Send.', 'ok');
@@ -593,6 +617,7 @@
             ta.dispatchEvent(new KeyboardEvent('keypress', opts));
             ta.dispatchEvent(new KeyboardEvent('keyup', opts));
             await new Promise(r => setTimeout(r, 400));
+            quietKeyboard(ta);
             dropKeyboard();
             const sent = !ta.isConnected || !ta.value.trim();
             // Logged either way: if Torn ignored the key press, you finish it by pressing Enter yourself.
@@ -604,6 +629,7 @@
             chatState.set(id, 'close');
 
         } else if (state === 'close') {
+            restoreKeyboard(chatTextarea(id), false);
             closeChatWindow(id);
             chatState.delete(id);
             if (dockId === id) dockId = null;
@@ -614,7 +640,7 @@
     // ---------- Styles (phone) ----------
     const CSS = `
     #erc-btn{position:fixed;left:10px;bottom:84px;z-index:2147483646;background:#1f6f6b;color:#fff;border:0;border-radius:22px;padding:10px 15px;font:600 14px Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5)}
-    #erc{position:fixed;left:0;right:0;top:0;bottom:0;z-index:2147483647;background:#1c2220;color:#e6ebe8;font:13px/1.4 Arial,sans-serif;display:none;flex-direction:column;overflow:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+    #erc{position:fixed;left:0;right:0;top:0;bottom:0;z-index:2147483647;margin:0;border:0;width:auto;height:auto;max-width:none;max-height:none;inset-inline:0;background:#1c2220;color:#e6ebe8;font:13px/1.4 Arial,sans-serif;display:none;flex-direction:column;overflow:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
     #erc *{box-sizing:border-box}
     #erc header{display:flex;gap:6px;align-items:center;padding:8px;background:#18201e;border-bottom:1px solid #2f3835;flex-shrink:0}
     #erc .tabs{display:flex;flex:1;gap:4px;min-width:0}
@@ -706,7 +732,13 @@
         fitViewport();
     }
 
+    function raise() {
+        try { if (box.hasAttribute('popover') && box.matches(':popover-open')) { box.hidePopover(); box.showPopover(); } } catch (e) { /* ignore */ }
+        if (!box.hasAttribute('popover') && box !== document.documentElement.lastElementChild) document.documentElement.appendChild(box);
+    }
+
     function renderDock() {
+        raise();
         box.classList.add('docked');
         box.classList.toggle('dock-bottom', ui.dockPos === 'bottom');
         const p = currentPlayers.find(x => String(x.id) === dockId) || { id: dockId, username: dockId, workStatsFormatted: '' };
@@ -1046,6 +1078,7 @@
         ui.open = open;
         saveUi();
         box.style.display = open ? 'flex' : 'none';
+        try { if (box.hasAttribute('popover')) { if (open) box.showPopover(); else box.hidePopover(); } } catch (e) { /* already in that state */ }
         btn.style.display = open ? 'none' : '';
         if (open) render();
     }
@@ -1064,7 +1097,10 @@
 
         box = document.createElement('div');
         box.id = 'erc';
-        document.body.appendChild(box);
+        // Use the browser's top layer when available (above Torn's chat whatever its z-index);
+        // otherwise attach after <body> so the console comes last in the page and wins ties.
+        if ('popover' in HTMLElement.prototype) box.setAttribute('popover', 'manual');
+        document.documentElement.appendChild(box);
 
         btn.onclick = () => toggle(box.style.display !== 'flex');
 
