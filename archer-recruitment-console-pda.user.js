@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Employee Recruitment Console PDA (SterlingArcher edit)
 // @namespace    sterlingarcher.torn
-// @version      3.3.1
+// @version      3.3.2
 // @description  Phone and TornPDA version: full-screen recruitment list sized for a 390px screen, large tap targets, and a docked bar while you chat. Based on BBSmalls' Employee Recruitment Console.
 // @author       BBSmalls [3908857], modified for SterlingArcher
 // @match        https://www.torn.com/companies.php*
@@ -29,11 +29,13 @@
  *  - Inputs use 16px text so iPhones do not zoom when you tap them.
  * 3.3.1: Paste and Send no longer put the cursor in Torn's chat box (that opened the keyboard and pushed the chat
  *        over the console); the console sits on the top layer and follows the visible area when a keyboard is open.
+ * 3.3.2: closes the phone keyboard after Chat, Paste and Send if Torn puts the cursor in the chat box; version shown on the bar and in Settings.
  * Do not run this and the desktop version at the same time on the same device.
  */
 
 (function () {
     'use strict';
+    const VERSION = '3.3.2';
 
     // ---------- Compatibility: Tampermonkey, TornPDA, or plain browser ----------
     function gmGetValue(k, d) {
@@ -315,6 +317,11 @@
         return !!btn;
     }
 
+    function dropKeyboard() {
+        const a = document.activeElement;
+        if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && !a.closest('#erc')) a.blur();
+    }
+
     function setTextareaValue(el, text) {
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
         setter.call(el, text);
@@ -536,6 +543,7 @@
                 const txt = (w.innerText || '').toLowerCase();
                 blocked = txt.includes(BLOCKED_TEXT) || txt.includes('chat disabled');
             }
+            dropKeyboard(); setTimeout(dropKeyboard, 300);
             const lastMsg = scraped || (player && player.lastMessagedTimestamp) || null;
             if (player) {
                 if (lastMsg && (!player.lastMessagedTimestamp || lastMsg > player.lastMessagedTimestamp)) player.lastMessagedTimestamp = lastMsg;
@@ -562,6 +570,7 @@
             const w = findOpenChatWindow(id);
             const ta = w && w.querySelector('textarea');
             if (ta) setTextareaValue(ta, text);
+            dropKeyboard(); setTimeout(dropKeyboard, 150); setTimeout(dropKeyboard, 500);
             if (ta) {
                 setStatus('Message pasted. Check it, then click Send.', 'ok');
                 chatState.set(id, 'send');
@@ -584,6 +593,7 @@
             ta.dispatchEvent(new KeyboardEvent('keypress', opts));
             ta.dispatchEvent(new KeyboardEvent('keyup', opts));
             await new Promise(r => setTimeout(r, 400));
+            dropKeyboard();
             const sent = !ta.isConnected || !ta.value.trim();
             // Logged either way: if Torn ignored the key press, you finish it by pressing Enter yourself.
             if (player) {
@@ -702,7 +712,7 @@
         const p = currentPlayers.find(x => String(x.id) === dockId) || { id: dockId, username: dockId, workStatsFormatted: '' };
         box.innerHTML = `<div class="dock">
             <div class="dinfo"><b>${esc(p.username)} <span class="mut" style="display:inline;font-weight:400">${esc(p.workStatsFormatted || '')}</span></b>
-                <span class="${status.kind === 'err' ? 'neg' : ''}">${esc(status.text || 'Chat in progress')}</span></div>
+                <span class="${status.kind === 'err' ? 'neg' : ''}">${esc(status.text || 'Chat in progress')}</span><span>v${VERSION}</span></div>
             ${chatButton(p)}
             <button class="act ghost" data-act="dockpos" aria-label="Move bar" style="padding:8px 10px">${ui.dockPos === 'bottom' ? '&#8593;' : '&#8595;'}</button>
             <button class="act ghost" data-act="undock">List</button>
@@ -888,7 +898,8 @@
                 <button class="act ghost sm" data-act="unhide" ${hiddenIds.size ? '' : 'disabled'}>Clear hidden list</button>
             </div>
             <div class="bar" style="justify-content:flex-end"><button class="act" data-act="save-filters">Save filters</button></div>
-        </fieldset>`;
+        </fieldset>
+        <div class="mut" style="text-align:center;font-size:11px">Recruitment Console PDA v${VERSION}</div>`;
     }
 
     // ---------- Event binding ----------
