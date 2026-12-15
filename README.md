@@ -220,6 +220,7 @@ Use the desktop version in Tampermonkey or the PDA version on your phone, not bo
 
 | Version | Date | Change |
 |---|---|---|
+| PDA 3.3.1 | 15 Dec 2026 | Phone keyboard no longer pushes Torn's chat over the console: Paste and Send don't put the cursor in the chat box, the console sits on the top layer, and it follows the visible area when a keyboard is open. |
 | 3.2.1 / PDA 3.3.0 | 15 Dec 2026 | First version on GitHub. PDA edition: full-screen panel sized for 390px, candidate cards with large buttons, sort menu, and a bar at the top or bottom of the screen during a chat so Torn's chat window stays visible. |
 | 3.2.0 | 11 Dec 2026 | Compact layout under 470px; opt-in to key storage saved in Settings. |
 | 3.1.2 | 11 Dec 2026 | Detects and closes chats with players who don't talk to strangers. |
