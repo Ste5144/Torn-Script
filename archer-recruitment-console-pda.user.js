@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Employee Recruitment Console PDA (SterlingArcher edit)
 // @namespace    sterlingarcher.torn
-// @version      3.3.0
+// @version      3.3.1
 // @description  Phone and TornPDA version: full-screen recruitment list sized for a 390px screen, large tap targets, and a docked bar while you chat. Based on BBSmalls' Employee Recruitment Console.
 // @author       BBSmalls [3908857], modified for SterlingArcher
 // @match        https://www.torn.com/companies.php*
@@ -27,6 +27,8 @@
  *    Torn's chat window. The bar carries the next step: Paste, Send, Close. One tap = one action.
  *  - Works with Tampermonkey-style GM functions, TornPDA's PDA_httpGet, or plain browser storage.
  *  - Inputs use 16px text so iPhones do not zoom when you tap them.
+ * 3.3.1: Paste and Send no longer put the cursor in Torn's chat box (that opened the keyboard and pushed the chat
+ *        over the console); the console sits on the top layer and follows the visible area when a keyboard is open.
  * Do not run this and the desktop version at the same time on the same device.
  */
 
@@ -317,7 +319,7 @@
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
         setter.call(el, text);
         el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.focus();
+        // No focus(): on a phone that opens the keyboard, which pushes Torn's chat over the console.
     }
 
     // ---------- Network ----------
@@ -577,7 +579,6 @@
                 chatState.set(id, ta ? 'paste' : 'close');
                 return render();
             }
-            ta.focus();
             const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
             ta.dispatchEvent(new KeyboardEvent('keydown', opts));
             ta.dispatchEvent(new KeyboardEvent('keypress', opts));
@@ -602,8 +603,8 @@
 
     // ---------- Styles (phone) ----------
     const CSS = `
-    #erc-btn{position:fixed;left:10px;bottom:84px;z-index:99999;background:#1f6f6b;color:#fff;border:0;border-radius:22px;padding:10px 15px;font:600 14px Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5)}
-    #erc{position:fixed;left:0;right:0;top:0;bottom:0;z-index:99999;background:#1c2220;color:#e6ebe8;font:13px/1.4 Arial,sans-serif;display:none;flex-direction:column;overflow:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+    #erc-btn{position:fixed;left:10px;bottom:84px;z-index:2147483646;background:#1f6f6b;color:#fff;border:0;border-radius:22px;padding:10px 15px;font:600 14px Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+    #erc{position:fixed;left:0;right:0;top:0;bottom:0;z-index:2147483647;background:#1c2220;color:#e6ebe8;font:13px/1.4 Arial,sans-serif;display:none;flex-direction:column;overflow:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
     #erc *{box-sizing:border-box}
     #erc header{display:flex;gap:6px;align-items:center;padding:8px;background:#18201e;border-bottom:1px solid #2f3835;flex-shrink:0}
     #erc .tabs{display:flex;flex:1;gap:4px;min-width:0}
@@ -692,6 +693,7 @@
         box.innerHTML = h + '</div>';
         if (ui.tab === 'cand') renderTable();
         bindStatic();
+        fitViewport();
     }
 
     function renderDock() {
@@ -708,6 +710,7 @@
         box.querySelector('[data-chat]').onclick = e => handleChat(e.currentTarget.dataset.chat);
         box.querySelector('[data-act="undock"]').onclick = () => { dockId = null; render(); };
         box.querySelector('[data-act="dockpos"]').onclick = () => { ui.dockPos = ui.dockPos === 'bottom' ? 'top' : 'bottom'; saveUi(); render(); };
+        fitViewport();
     }
 
     const SORTS = [
@@ -1012,6 +1015,22 @@
     }
 
     // ---------- Panel ----------
+    // Keep the panel or bar inside the part of the screen the keyboard leaves visible.
+    function fitViewport() {
+        if (!box || box.style.display !== 'flex') return;
+        const vv = window.visualViewport;
+        if (!vv) return;
+        const top = Math.max(0, vv.offsetTop), h = vv.height;
+        box.style.bottom = 'auto';
+        if (box.classList.contains('docked')) {
+            box.style.height = '';
+            box.style.top = (ui.dockPos === 'bottom' ? top + h - box.offsetHeight : top) + 'px';
+        } else {
+            box.style.top = top + 'px';
+            box.style.height = h + 'px';
+        }
+    }
+
     function toggle(open) {
         ui.open = open;
         saveUi();
@@ -1057,6 +1076,10 @@
                 };
             });
         sortPlayers();
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', fitViewport);
+            window.visualViewport.addEventListener('scroll', fitViewport);
+        }
         ui.open = false; // always start closed on a phone
         btn.style.display = '';
 
