@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Archer Mining Co Advisor
 // @namespace    sterlingarcher.torn
-// @version      2.5.6
+// @version      2.6.0
 // @description  Display-only company advisor for a Mining Corporation: simple mode for a new director (next move, problems, owner summary, trains), built-in guide, house-rule checks (price, ads, wages, Mine Engineer, TCP/TGP boosts, bank floor), owner summary and an owner watch mode, daily briefing with a recommended next move, staff allocation by total EE, role-mix planner (how many Sales Executives vs Mill Operators), EE-based production with stock runway, train planner, staff health and a best-guess setup model. Reads the Torn API with your Limited key only when you open or refresh the panel.
 // @match        https://www.torn.com/companies.php*
 // @match        https://www.torn.com/joblist.php*
@@ -142,7 +142,7 @@ function hungarian(c) {
   const set = (k, v) => GM_setValue(k, JSON.stringify(v));
   const DEF = {
     key: '', bonus: 0, weights: {}, locks: {},
-    house: { price: 8625, ads: 10, minIncome: 80, bankDays: 7 }, advanced: false, addSeDays: 60, fixedWages: 'scorp=0', owner: 'SterlingArcher', watchId: '', lockRoles: ['site manager', 'safety inspector'], minGain: 50, floor: 90, floorRoles: ['mine engineer', 'production foreman', 'electrician', 'secretary'],
+    house: { price: 8625, ads: 10, minIncome: 80, bankDays: 7 }, advanced: false, addSeDays: 60, fixedWages: 'scorp=0', owner: 'SterlingArcher', since: '', sinceBy: { '110941': '2026-12-09' }, caps: { '110941': 30000 }, watchId: '', lockRoles: ['site manager', 'safety inspector'], minGain: 50, floor: 90, floorRoles: ['mine engineer', 'production foreman', 'electrician', 'secretary'],
     model: { D0: 6848, refPrice: 8625, adA: 0.40, adK: 3.5, elast: -0.8, prodBase: 1980, prodPerMO: 920, otherCosts: 0, warehouseCap: 40000,
              refEE: 115, meLoss: 1600, refSE: 518, seElast: 0.25 },
     seedLog: [
@@ -170,6 +170,29 @@ function hungarian(c) {
   let snaps = get('snaps', {});   // reportDay -> { sold, made, price, ads, stock, mo, wages, income, customers }
   let eeHist = get('eeHist', {}); // reportDay -> { name: totalEE }
   let obsSnaps = get('obsSnaps', {}); // reportDay -> public company figures (owner watch mode)
+  // 2.6.0: history is kept per company, so a new company's figures never mix with the old one's.
+  // On the first run, days before cfg.since (the day you became director here) are archived as the previous company's.
+  function useCompany(id) {
+    if (!id) return;
+    id = String(id);
+    const was = get('snapsCo', null);
+    if (was === id) return;
+    if (was === null) {
+      const since = sinceNow(id);
+      const split = h => { const o = {}, c = {}; Object.keys(h).forEach(d => ((since && d < since) ? o : c)[d] = h[d]); return [o, c]; };
+      const [os, cs] = split(snaps), [oe, ce] = split(eeHist);
+      set('snaps_previous', os); set('eeHist_previous', oe);
+      snaps = cs; eeHist = ce;
+    } else {
+      set('snaps_' + was, snaps); set('eeHist_' + was, eeHist);
+      snaps = get('snaps_' + id, {}); eeHist = get('eeHist_' + id, {});
+    }
+    set('snaps', snaps); set('eeHist', eeHist); set('snapsCo', id);
+  }
+  // Start date: Settings value if set, else the known date for this company (Blood Salts: 9 Dec 2026).
+  function sinceNow(id) { return cfg.since || (cfg.sinceBy || {})[String(id != null ? id : (data && data.companyId))] || ''; }
+  const capNow = () => +((cfg.caps || {})[String(data && data.companyId)] || cfg.model.warehouseCap) || 0;
+  const isArcherCo = () => /archer mining/i.test((data && data.name) || '');
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const t = v => Math.round(+v || 0).toLocaleString('en-AU');
@@ -238,6 +261,7 @@ function hungarian(c) {
         throw new Error(friendly(j.error) + (j.error.code === 7 ? ' To watch a company you don\'t run, set its company ID under Settings, Owner watch mode.' : ''));
       }
       data = parse(j);
+      useCompany(data.companyId);
       if (!data.hasStats && cfg.watchId) { data = null; await loadWatch(); return; }
       record(data);
       data.boosts = await loadBoosts().catch(() => null);
@@ -381,7 +405,7 @@ function hungarian(c) {
         : [['brief', 'Today'], ['trains', 'Trains'], ['guide', 'Guide'], ['settings', 'Settings']])
       : [...(obs ? [['watch', 'Owner watch']] : []), ['guide', 'Guide'], ['settings', 'Settings']];
     if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
-    let h = `<header><h2>Archer Mining Co advisor</h2>${tabs.map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}
+    let h = `<header><h2>${esc((data && data.name) || 'Company')} advisor</h2>${tabs.map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}
       <button class="act" data-act="refresh">Refresh</button><span class="mut" id="amc-status">${esc(status)}</span></header><div class="body">`;
     if (lastErr) h += `<div class="rec w">${esc(lastErr)}</div>`;
     if (tab === 'settings') h += viewSettings();
@@ -509,8 +533,8 @@ function hungarian(c) {
   const dayFor = (p, o) => { const mo = o.mo ?? p.mo; return Model.day(p, Object.assign({}, o, { mo, wages: p.wages + (mo - p.mo) * p.moWage })); };
   function logRows() {
     const auto = Object.entries(snaps).sort().map(([d, s]) => ({ label: d, days: 1, price: s.price, ads: s.ads, sold: s.sold, made: s.made, mo: s.mo, capped: s.stock > 0 }))
-      .filter(r => r.sold > 0 && r.label > '2026-11-02');
-    return DEF.seedLog.concat(auto);
+      .filter(r => r.sold > 0 && (isArcherCo() ? r.label > '2026-11-02' : r.label >= sinceNow()));
+    return isArcherCo() ? DEF.seedLog.concat(auto) : auto;
   }
   function viewSetup() {
     const p = modelParams();
@@ -577,19 +601,20 @@ function hungarian(c) {
     try {
       const per = periods(), cur = per[per.length - 1];
       const curDays = cur ? cur.days.filter(s => s.sold > 0 && s.made > 0).slice(-4) : [];
-      if (curDays.length >= 2) days = curDays;
+      if (curDays.length >= 1) days = curDays;
     } catch (e) { /* keep last 4 */ }
     // Opened every other day: "made" needs yesterday's log, so fall back to the stock change between logged days.
     const dayMs = d => Date.parse(d + 'T00:00:00Z');
     const stockDays = Object.keys(snaps).sort().filter(d => snaps[d] && snaps[d].stock != null && dayMs(d) >= Date.now() - 12 * 864e5);
     let net, src;
     if (days.length >= 2) { net = days.reduce((a, s) => a + s.made - s.sold, 0) / days.length; src = `last ${days.length} logged days on this setup`; }
+    else if (days.length === 1) { net = days[0].made - days[0].sold; src = '1 logged day on this setup, early read'; }
     else if (stockDays.length >= 2) {
       const a = stockDays[0], z = stockDays[stockDays.length - 1], span = (dayMs(z) - dayMs(a)) / 864e5;
       net = (snaps[z].stock - snaps[a].stock) / span; src = `stock change ${a} to ${z}`;
     }
     else { const p = modelParams(), d = Model.day(p, {}); net = d.prod - d.dem; src = 'model estimate'; }
-    const stock = data.inStock || 0, cap = +cfg.model.warehouseCap || 0;
+    const stock = data.inStock || 0, cap = capNow();
     let msg, warn = false;
     if (net < -1) { const n = stock / -net; msg = `Stock ${t(stock)} t, falling about ${t(-net)} t/day: runs out in about <b>${n.toFixed(1)} days</b>.`; warn = n < 7; }
     else if (net > 1 && cap) { const n = Math.max(0, cap - stock) / net; msg = `Stock ${t(stock)} t, rising about ${t(net)} t/day: hits the ${t(cap)} t cap in about <b>${n.toFixed(1)} days</b>.`; warn = n < 7; }
@@ -627,7 +652,7 @@ function hungarian(c) {
       <div class="sc"><table><tr><th>SE</th><th>MO</th><th>SE EE</th><th>MO EE</th><th>Made t</th><th>Demand t</th><th>Income while stock lasts</th><th>vs now</th><th>Steady income</th><th>vs now</th><th class="l">Stock</th></tr>` +
       rows.map(r => {
         const gap = r.d.prod - r.d.dem, stock = data.inStock || 0;
-        const st = gap < -1 ? `${(stock / -gap).toFixed(1)} days to empty` : gap > 1 && cfg.model.warehouseCap ? `${(Math.max(0, cfg.model.warehouseCap - stock) / gap).toFixed(1)} days to cap` : 'steady';
+        const st = gap < -1 ? `${(stock / -gap).toFixed(1)} days to empty` : gap > 1 && capNow() ? `${(Math.max(0, capNow() - stock) / gap).toFixed(1)} days to cap` : 'steady';
         const isNow = !!r.isNow;
         return `<tr class="${isNow ? 'cur' : ''}"><td>${r.se}${isNow ? ' (as now)' : ' (reshuffled)'}</td><td>${r.mo}</td><td>${t(r.q.seEE)}</td><td>${t(r.q.moEE)}</td><td>${t(r.d.prod)}</td><td>${t(r.d.dem)}</td><td>${m$(r.d.dem * r.d.price)}</td><td class="${r.d.dem >= now.dem ? 'pos' : 'neg'}">${d$((r.d.dem - now.dem) * r.d.price)}</td><td>${m$(rev(r.d))}</td><td class="${rev(r.d) >= rev(now) ? 'pos' : 'neg'}">${d$(rev(r.d) - rev(now))}</td><td class="l ${gap < -1 ? 'wrn' : ''}">${st}</td></tr>`;
       }).join('') + `</table></div>`;
@@ -707,7 +732,7 @@ function hungarian(c) {
     const b = curB(), cnt = r => data.emps.filter(e => norm(e.position) === r).length;
     const se = cnt('sales executive'), me = cnt('mine engineer');
     const cur = per[per.length - 1];
-    const stock = data.inStock || 0, cap = +cfg.model.warehouseCap || 0;
+    const stock = data.inStock || 0, cap = capNow();
     const daysEmpty = rw.net < -1 ? stock / -rw.net : Infinity, daysCap = rw.net > 1 && cap ? Math.max(0, cap - stock) / rw.net : Infinity;
     const mos = data.emps.filter(e => norm(e.position) === 'mill operator' && !isLocked(e));
     const ses = data.emps.filter(e => norm(e.position) === 'sales executive' && !isLocked(e));
@@ -789,7 +814,7 @@ function hungarian(c) {
       <div class="tile">Trains waiting<b>${data.trains == null ? '?' : t(trains)}</b><span class="mut">${trains >= 15 ? '<span class="wrn">use some today (max 20)</span>' : 'see the Trains tab'}</span></div></div>
       <h3>1. What to do today</h3><div class="rec ${rec.level}" style="font-size:14px">${rec.text}</div>
       <h3>2. Problems to fix</h3>${bad.length ? bad.map(c => `<div class="rec w">⚠ ${c.text}</div>`).join('') : '<div class="rec">✔ All house rules met. Nothing to fix.</div>'}
-      ${reportDue()
+      ${!cfg.owner ? '' : reportDue()
         ? `<h3>3. Weekly report to ${esc(cfg.owner || 'the owner')} (due)</h3><div class="rec w">Copy the weekly summary and paste it into a Torn mail to ${esc(cfg.owner || 'the owner')}.</div>
            <p><button class="act" data-act="summary">Copy weekly summary</button> <span class="mut" id="amc-sum-msg"></span></p>`
         : `<p class="mut" style="margin-top:10px">Weekly report to ${esc(cfg.owner || 'the owner')}: next due ${nextReportText()}. <button class="act" data-act="summary">Copy now</button> <span id="amc-sum-msg"></span></p>`}
@@ -809,10 +834,10 @@ function hungarian(c) {
     let h = `<div class="tiles">
       <div class="tile">Last logged day<b>${last ? esc(last.day) : 'none yet'}</b><span class="mut">${last ? t(last.sold) + ' sold / ' + (last.made ? t(last.made) : '?') + ' made' : 'open the panel after 18:10 TCT each day'}</span></div>
       <div class="tile">Stock<b>${t(data.inStock)} t</b><span class="mut">${rw.net < -1 ? 'falling ' + t(-rw.net) + ' t/day' : rw.net > 1 ? 'rising ' + t(rw.net) + ' t/day' : 'steady'}</span></div>
-      <div class="tile">Profit last day<b>${last && last.profit != null ? m$(last.profit) : '?'}</b><span class="mut">income ${last && last.income != null ? m$(last.income) : '?'}</span></div></div>
+      <div class="tile">Profit last day<b>${last && last.profit != null ? (last.src === 'api' ? '≈ ' : '') + m$(last.profit) : '?'}</b><span class="mut">income ${last && last.income != null ? m$(last.income) : '?'}${last && last.src === 'api' ? ' · estimate from today\'s wages; paste Torn\'s company records for the exact figure' : ''}</span></div></div>
       <h3>Next move</h3><div class="rec ${rec.level}">${rec.text}</div>
       <h3>House rule checks</h3>${houseChecks().map(c => `<div class="rec ${c.ok ? '' : 'w'}">${c.ok ? '✔ ' : '⚠ '}${c.text}</div>`).join('')}
-      <p><button class="act" data-act="summary">Copy summary for ${esc(cfg.owner || 'the owner')}</button> <span class="mut" id="amc-sum-msg">Weekly: paste it into a Torn mail to ${esc(cfg.owner || 'the owner')} each Sunday.</span></p>
+      ${cfg.owner ? `<p><button class="act" data-act="summary">Copy summary for ${esc(cfg.owner)}</button> <span class="mut" id="amc-sum-msg">Weekly: paste it into a Torn mail to ${esc(cfg.owner)} each Sunday.</span></p>` : ''}
       <textarea id="amc-sum" rows="1" readonly style="position:absolute;left:-9999px"></textarea>`;
     if (cur && prev) {
       h += `<h3>Last change</h3>`;
@@ -840,6 +865,7 @@ function hungarian(c) {
     String(text).split(/\r?\n/).forEach(line => {
       const m = line.match(/^\s*(\d{4})\/(\d{2})\/(\d{2})/); if (!m) return;
       const day = `${m[1]}-${m[2]}-${m[3]}`;
+      if (sinceNow() && day < sinceNow()) return; // before you directed this company
       const cells = line.includes('\t') ? line.split('\t').map(x => x.trim()) : line.trim().split(/\s{2,}/);
       if (/salt|\(ton\)/i.test(line) && cells.length >= 11) {
         stockRows.push({ day, emp: num(cells[2]), pos: cells[3], price: num(cells[6]), sold: num(cells[7]), stock: num(cells[9]), made: num(cells[10]) });
@@ -1066,7 +1092,8 @@ function hungarian(c) {
       <label>House ad budget $m<input type="number" step="0.5" data-house="ads" value="${cfg.house.ads}"></label>
       <label>Bank floor (days of wages + ads)<input type="number" step="1" data-house="bankDays" value="${cfg.house.bankDays}"></label>
       <label>Income benchmark $m/day (watch mode)<input type="number" step="1" data-house="minIncome" value="${cfg.house.minIncome}"></label>
-      <label>Owner (summary goes to)<input type="text" data-cfgs="owner" value="${esc(cfg.owner)}"></label>
+      <label>Owner (summary goes to; leave blank if you are the owner)<input type="text" data-cfgs="owner" value="${esc(cfg.owner)}"></label>
+      <label>Director here since (YYYY-MM-DD; older days and pasted rows are ignored)<input type="text" data-cfgs="since" value="${esc(cfg.since || '')}" placeholder="${esc(sinceNow() || '')}"></label>
       <label style="min-width:260px">Agreed wages that must not change (name=wage, e.g. scorp=0, Bob=2.5m)<input type="text" data-cfgs="fixedWages" value="${esc(cfg.fixedWages)}" style="width:260px"></label>
       <h3>Owner watch mode</h3><p class="mut">For when you are no longer the director. Enter the company's ID (the number in its company profile link). If your key can't read the director view, the panel shows the company's public figures instead: income, customers, staff, roles and inactive staff, logged daily with alerts.</p>
       <label>Company ID to watch<input type="text" data-cfgs="watchId" value="${esc(cfg.watchId)}"></label> <button class="act" data-act="watch">Open watch mode now</button>
