@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Archer Mining Co Advisor
 // @namespace    sterlingarcher.torn
-// @version      2.6.0
+// @version      2.7.0
 // @description  Display-only company advisor for a Mining Corporation: simple mode for a new director (next move, problems, owner summary, trains), built-in guide, house-rule checks (price, ads, wages, Mine Engineer, TCP/TGP boosts, bank floor), owner summary and an owner watch mode, daily briefing with a recommended next move, staff allocation by total EE, role-mix planner (how many Sales Executives vs Mill Operators), EE-based production with stock runway, train planner, staff health and a best-guess setup model. Reads the Torn API with your Limited key only when you open or refresh the panel.
 // @match        https://www.torn.com/companies.php*
 // @match        https://www.torn.com/joblist.php*
@@ -192,6 +192,12 @@ function hungarian(c) {
   // Start date: Settings value if set, else the known date for this company (Blood Salts: 9 Dec 2026).
   function sinceNow(id) { return cfg.since || (cfg.sinceBy || {})[String(id != null ? id : (data && data.companyId))] || ''; }
   const capNow = () => +((cfg.caps || {})[String(data && data.companyId)] || cfg.model.warehouseCap) || 0;
+  const shortName = () => String((data && data.name) || 'Mine').replace(/\s*-\s*hiring\s*$/i, '').trim();
+  const myName = () => (data && data.me && data.me.name) || '';
+  // The weekly owner summary is for a director who reports to someone else; hidden when you are the owner.
+  const ownerReport = () => !!cfg.owner && cfg.owner.toLowerCase() !== myName().toLowerCase();
+  const greeting = () => `<div class="rec">${myName() ? 'Hi ' + esc(myName()) + '. ' : ''}This is <b>${esc((data && data.name) || 'your company')}</b>${ownerReport() ? ', which you run for ' + esc(cfg.owner) : ''}.</div>`;
+  const updLocal = () => new Date(Date.UTC(2000, 0, 1, 18, 10)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const isArcherCo = () => /archer mining/i.test((data && data.name) || '');
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -265,6 +271,8 @@ function hungarian(c) {
       if (!data.hasStats && cfg.watchId) { data = null; await loadWatch(); return; }
       record(data);
       data.boosts = await loadBoosts().catch(() => null);
+      try { const u = await api('user/?selections=basic'); if (!u.error) data.me = { name: u.name, id: u.player_id }; } catch (e) { /* name is optional */ }
+      btn.textContent = shortName() + ' advisor';
       setStatus(`Updated ${new Date().toLocaleTimeString()}`);
       if (tab === 'watch') tab = 'brief';
     } catch (e) { lastErr = e.message; setStatus(''); }
@@ -392,7 +400,7 @@ function hungarian(c) {
   #amc .cur{outline:2px solid #5fb8b1;outline-offset:-2px} #amc .new{color:#6cc57a;font-weight:700}
   #amc .spark{vertical-align:middle}`;
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
-  const btn = document.createElement('button'); btn.id = 'amc-btn'; btn.textContent = 'AMC advisor'; document.body.appendChild(btn);
+  const btn = document.createElement('button'); btn.id = 'amc-btn'; btn.textContent = 'Mine advisor'; document.body.appendChild(btn);
   const box = document.createElement('div'); box.id = 'amc'; document.body.appendChild(box);
   let tab = cfg.key ? 'brief' : 'guide', status = '';
   function setStatus(s) { status = s; const n = box.querySelector('#amc-status'); if (n) n.textContent = s; }
@@ -808,13 +816,13 @@ function hungarian(c) {
     const bad = houseChecks().filter(c => !c.ok);
     const trains = +data.trains || 0;
     const runTxt = rw.net < -1 ? `about <b>${(stock / -rw.net).toFixed(0)} days</b> left` : rw.net > 1 ? 'rising' : 'steady';
-    let h = `<div class="tiles">
+    let h = greeting() + `<div class="tiles">
       <div class="tile">Stock<b>${t(stock)} t</b><span class="mut">${runTxt}</span></div>
       <div class="tile">Yesterday<b>${last && last.income != null ? m$(last.income) : '?'}</b><span class="mut">income${last && last.profit != null ? ', profit ' + m$(last.profit) : ''}</span></div>
       <div class="tile">Trains waiting<b>${data.trains == null ? '?' : t(trains)}</b><span class="mut">${trains >= 15 ? '<span class="wrn">use some today (max 20)</span>' : 'see the Trains tab'}</span></div></div>
       <h3>1. What to do today</h3><div class="rec ${rec.level}" style="font-size:14px">${rec.text}</div>
       <h3>2. Problems to fix</h3>${bad.length ? bad.map(c => `<div class="rec w">⚠ ${c.text}</div>`).join('') : '<div class="rec">✔ All house rules met. Nothing to fix.</div>'}
-      ${!cfg.owner ? '' : reportDue()
+      ${!ownerReport() ? '' : reportDue()
         ? `<h3>3. Weekly report to ${esc(cfg.owner || 'the owner')} (due)</h3><div class="rec w">Copy the weekly summary and paste it into a Torn mail to ${esc(cfg.owner || 'the owner')}.</div>
            <p><button class="act" data-act="summary">Copy weekly summary</button> <span class="mut" id="amc-sum-msg"></span></p>`
         : `<p class="mut" style="margin-top:10px">Weekly report to ${esc(cfg.owner || 'the owner')}: next due ${nextReportText()}. <button class="act" data-act="summary">Copy now</button> <span id="amc-sum-msg"></span></p>`}
@@ -831,13 +839,13 @@ function hungarian(c) {
     const per = periods(), rw = runway(), cc = costCheck();
     const cur = per[per.length - 1], prev = per[per.length - 2], v = verdictOf(prev, cur), rec = recommend(per, rw);
     const last = loggedDays().slice(-1)[0];
-    let h = `<div class="tiles">
+    let h = greeting() + `<div class="tiles">
       <div class="tile">Last logged day<b>${last ? esc(last.day) : 'none yet'}</b><span class="mut">${last ? t(last.sold) + ' sold / ' + (last.made ? t(last.made) : '?') + ' made' : 'open the panel after 18:10 TCT each day'}</span></div>
       <div class="tile">Stock<b>${t(data.inStock)} t</b><span class="mut">${rw.net < -1 ? 'falling ' + t(-rw.net) + ' t/day' : rw.net > 1 ? 'rising ' + t(rw.net) + ' t/day' : 'steady'}</span></div>
       <div class="tile">Profit last day<b>${last && last.profit != null ? (last.src === 'api' ? '≈ ' : '') + m$(last.profit) : '?'}</b><span class="mut">income ${last && last.income != null ? m$(last.income) : '?'}${last && last.src === 'api' ? ' · estimate from today\'s wages; paste Torn\'s company records for the exact figure' : ''}</span></div></div>
       <h3>Next move</h3><div class="rec ${rec.level}">${rec.text}</div>
       <h3>House rule checks</h3>${houseChecks().map(c => `<div class="rec ${c.ok ? '' : 'w'}">${c.ok ? '✔ ' : '⚠ '}${c.text}</div>`).join('')}
-      ${cfg.owner ? `<p><button class="act" data-act="summary">Copy summary for ${esc(cfg.owner)}</button> <span class="mut" id="amc-sum-msg">Weekly: paste it into a Torn mail to ${esc(cfg.owner)} each Sunday.</span></p>` : ''}
+      ${ownerReport() ? `<p><button class="act" data-act="summary">Copy summary for ${esc(cfg.owner)}</button> <span class="mut" id="amc-sum-msg">Weekly: paste it into a Torn mail to ${esc(cfg.owner)} each Sunday.</span></p>` : ''}
       <textarea id="amc-sum" rows="1" readonly style="position:absolute;left:-9999px"></textarea>`;
     if (cur && prev) {
       h += `<h3>Last change</h3>`;
@@ -982,7 +990,7 @@ function hungarian(c) {
       wkSetups.length > 1 ? `Setups used this week: ${wkSetups.join(' | ')}` : ''
     ] : [];
     return [
-      `${data.name || 'Company'} weekly report, ${last ? last.day : 'today'}`,
+      `${data.name || 'Company'} weekly report, ${last ? last.day : 'today'}${myName() ? ', from ' + myName() : ''}`,
       ...weekLines,
       cur && cur.key ? `Setup: ${cur.key}` : '',
       last ? `Latest day: sold ${t(last.sold)} t, made ${last.made ? t(last.made) : '?'} t. Stock ${t(stock)} t (${runTxt}).` : `Stock ${t(stock)} t (${runTxt}).`,
@@ -1004,10 +1012,10 @@ function hungarian(c) {
         <li>On the <b>Today</b> tab, open "Fill in history", paste the company's <b>Stock records</b> and <b>Company records</b> tables (from the company page) and press Import, so the advisor can judge changes straight away.</li>
       </ol>
       <h3>Daily routine (about 2 minutes)</h3><ol>
-        <li>After the daily update at 18:10 TCT (2:10 am in Perth), open the company page and click <b>AMC advisor</b>. Every other day is fine too.</li>
+        <li>After the daily update at 18:10 TCT (${updLocal()} your time), open the company page and click the <b>advisor</b> button. Every other day is fine too.</li>
         <li><b>Today → What to do today</b>: do what it says, or nothing if it says Hold. Make one change at a time; it judges each change after a few days.</li>
         <li><b>Problems to fix</b>: fix anything marked ⚠.</li>
-        <li>Once a week (Sunday, or when the Today tab says it's due), press <b>Copy weekly summary</b> and paste it into a Torn mail to ${esc(cfg.owner || 'the owner')}.</li>
+        ${ownerReport() ? `<li>Once a week (Sunday, or when the Today tab says it's due), press <b>Copy weekly summary</b> and paste it into a Torn mail to ${esc(cfg.owner)}.</li>` : ''}
         <li>Use any company trains (Trains tab) before they reach 20; trains over 20 are wasted.</li>
       </ol>
       <h3>House rules</h3><ul>
@@ -1037,7 +1045,7 @@ function hungarian(c) {
         <li>Torn Quick Mail (same GitHub) adds a ✉ next to player names and fills in the recruitment mail.</li>
       </ul>
       <h3>What each tab does</h3><ul>
-        <li><b>Today</b> (simple mode): what to do, problems to fix, the weekly report for ${esc(cfg.owner || 'the owner')}, and trains. This is all you need day to day.</li>
+        <li><b>Today</b> (simple mode): what to do, problems to fix, ${ownerReport() ? 'the weekly report for ' + esc(cfg.owner) + ', ' : ''}and trains. This is all you need day to day.</li>
         <li><b>Trains</b>: who gains most from each company train.</li>
         <li><b>Guide</b> and <b>Settings</b>: this page, your key and the house rules.</li>
       </ul><p class="mut">Advanced tools (Settings → Show advanced tools):</p><ul>
@@ -1092,7 +1100,7 @@ function hungarian(c) {
       <label>House ad budget $m<input type="number" step="0.5" data-house="ads" value="${cfg.house.ads}"></label>
       <label>Bank floor (days of wages + ads)<input type="number" step="1" data-house="bankDays" value="${cfg.house.bankDays}"></label>
       <label>Income benchmark $m/day (watch mode)<input type="number" step="1" data-house="minIncome" value="${cfg.house.minIncome}"></label>
-      <label>Owner (summary goes to; leave blank if you are the owner)<input type="text" data-cfgs="owner" value="${esc(cfg.owner)}"></label>
+      <label>Owner (who the weekly summary goes to; hidden automatically if that is you)<input type="text" data-cfgs="owner" value="${esc(cfg.owner)}"></label>
       <label>Director here since (YYYY-MM-DD; older days and pasted rows are ignored)<input type="text" data-cfgs="since" value="${esc(cfg.since || '')}" placeholder="${esc(sinceNow() || '')}"></label>
       <label style="min-width:260px">Agreed wages that must not change (name=wage, e.g. scorp=0, Bob=2.5m)<input type="text" data-cfgs="fixedWages" value="${esc(cfg.fixedWages)}" style="width:260px"></label>
       <h3>Owner watch mode</h3><p class="mut">For when you are no longer the director. Enter the company's ID (the number in its company profile link). If your key can't read the director view, the panel shows the company's public figures instead: income, customers, staff, roles and inactive staff, logged daily with alerts.</p>

@@ -30,7 +30,7 @@ If you installed a script before it was on GitHub, remove the old copy first so 
 
 ## Archer Mining Co Advisor
 
-A panel on the company page (green **AMC advisor** button, bottom right) with four tabs:
+A panel on the company page (green advisor button, bottom right, named after your company) with four tabs:
 
 - **Allocation**: total effectiveness (EE) of every employee in every Mining Corporation role, the same figures TornStats shows. Fills Sales Executive and Secretary first, as these are the roles that earn; support roles need 90+ working-stats EE; Mill Operator takes the rest. Site Manager and Safety Inspector are locked by default. Suggested moves are grouped into changes that can be made on their own.
 - **Staff health**: EE breakdown (working stats, settled-in, merits, education, management, addiction, inactivity), flags, and a 30-day trend built from your daily refreshes.
@@ -43,6 +43,7 @@ Make role changes in small steps and check the next day's income before making m
 
 | Version | Date | Change |
 |---|---|---|
+| 2.7.0 | 19 Dec 2026 | Speaks to whoever uses it, for their own company: greets you by name (read from your key), names your company, button shows the company name. Weekly owner summary only shows when the Owner setting is someone other than you (so it shows for the director of Archer Mining Co reporting to SterlingArcher, and hides on SterlingArcher's own company). Daily update time shown in your local time. Weekly summary signed with your name. |
 | 2.6.0 | 19 Dec 2026 | History kept per company: a new company starts clean, and days before **Director here since** (Settings; Blood Salts defaults to 9 Dec 2026, other companies to none) are archived, so Blood Salts and Archer Mining Co figures never mix. Storage cap per company (Blood Salts 30,000 t). Archer's seed log only used for Archer Mining Co. Stock trend uses the new setup's own day after a change (was falling back to older setups, showing stock rising when it fell). Profit worked out from today's wages is marked ≈ until Torn's records are pasted. Panel title shows the company's name. Owner summary hidden when Owner is blank. |
 | 2.5.6 | 8 Dec 2026 | Flags a Production Foreman, Mine Engineer or Electrician who is inactive (3+ days or inactivity -20 or worse) or under 100 EE, and names the best active Mill Operator to swap in. When stock is running out, that swap is now suggested before cutting a Sales Executive. |
 | 2.5.5 | 27 Nov 2026 | New setting **Add a Sales Executive above (days of stock)**, default **60** (was a fixed 25), so a balanced setup is left alone instead of cycling to sell down spare stock. **Act when stock runs out within (days)** (default 14) is now in Settings too. Guide and hold messages show the current values. |
