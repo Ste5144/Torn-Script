@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Archer Mining Co Advisor
 // @namespace    sterlingarcher.torn
-// @version      2.7.0
+// @version      2.8.0
 // @description  Display-only company advisor for a Mining Corporation: simple mode for a new director (next move, problems, owner summary, trains), built-in guide, house-rule checks (price, ads, wages, Mine Engineer, TCP/TGP boosts, bank floor), owner summary and an owner watch mode, daily briefing with a recommended next move, staff allocation by total EE, role-mix planner (how many Sales Executives vs Mill Operators), EE-based production with stock runway, train planner, staff health and a best-guess setup model. Reads the Torn API with your Limited key only when you open or refresh the panel.
 // @match        https://www.torn.com/companies.php*
 // @match        https://www.torn.com/joblist.php*
@@ -381,11 +381,13 @@ function hungarian(c) {
   const css = `
   #amc-btn{position:fixed;right:14px;bottom:70px;z-index:99999;background:#1f6f6b;color:#fff;border:0;border-radius:18px;padding:7px 13px;font:600 12px Arial;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.4)}
   #amc{position:fixed;right:14px;bottom:110px;z-index:99999;width:min(760px,calc(100vw - 28px));max-height:calc(100vh - 140px);overflow:auto;background:#1c2220;color:#e6ebe8;border:1px solid #2f3835;border-radius:8px;font:13px/1.45 Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.5);display:none}
-  #amc header{position:sticky;top:0;background:#1c2220;padding:10px 12px;border-bottom:1px solid #2f3835;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  #amc header{position:sticky;top:0;background:#1c2220;padding:10px 12px 6px;border-bottom:1px solid #2f3835;z-index:1}
+  #amc .hrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  #amc .tabs{display:flex;gap:6px;overflow-x:auto;white-space:nowrap;padding:8px 0 4px;scrollbar-width:thin}
   #amc h2{font-size:15px;margin:0 8px 0 0;color:#e6ebe8} #amc h3{font-size:13px;margin:12px 0 6px;color:#e6ebe8}
-  #amc .tab{background:transparent;color:#5fb8b1;border:1px solid #5fb8b1;border-radius:4px;padding:3px 9px;cursor:pointer;font-size:12px}
+  #amc .tab{flex:0 0 auto;background:transparent;color:#5fb8b1;border:1px solid #5fb8b1;border-radius:4px;padding:6px 12px;cursor:pointer;font-size:13px}
   #amc .tab.on{background:#5fb8b1;color:#141917}
-  #amc .act{background:#5fb8b1;color:#141917;border:0;border-radius:4px;padding:4px 10px;cursor:pointer;font-weight:600;font-size:12px}
+  #amc .act{background:#5fb8b1;color:#141917;border:0;border-radius:4px;padding:6px 12px;cursor:pointer;font-weight:600;font-size:13px}
   #amc .body{padding:10px 12px 14px}
   #amc table{border-collapse:collapse;width:100%;font-size:12px} #amc .sc{overflow-x:auto}
   #amc th,#amc td{padding:3px 6px;border-bottom:1px solid #2f3835;text-align:right;white-space:nowrap;color:#e6ebe8}
@@ -394,7 +396,13 @@ function hungarian(c) {
   #amc .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
   #amc .tile{border:1px solid #2f3835;border-radius:6px;padding:7px 9px} #amc .tile b{display:block;font-size:17px}
   #amc .rec{border-left:3px solid #5fb8b1;background:#1f3432;padding:6px 9px;margin:6px 0;border-radius:0 4px 4px 0}
-  #amc .rec.w{border-color:#e0a640}
+  #amc .rec.w,#amc .rec.hold{border-color:#e0a640;background:#33301f} #amc .rec.go{border-color:#6cc57a;background:#1f3324} #amc .rec.bad{border-color:#ec7a6f;background:#3a2422}
+  #amc .rec.big{font-size:14px} #amc .rec details summary{cursor:pointer;color:#9aa6a1;font-size:12px;margin-top:4px}
+  #amc details.rules>summary{cursor:pointer;list-style:none} #amc details.rules>summary::-webkit-details-marker{display:none}
+  #amc .bar{height:8px;background:#2f3835;border-radius:4px;overflow:hidden;margin:5px 0 3px} #amc .bar i{display:block;height:100%;background:#5fb8b1}
+  #amc .bar i.ok{background:#6cc57a}
+  #amc .tile .spark{display:block;margin-top:3px}
+  @media (max-width:520px){#amc{right:6px;bottom:160px;width:calc(100vw - 12px);max-height:calc(100vh - 240px)} #amc .tiles{grid-template-columns:1fr 1fr} #amc-btn{bottom:110px;padding:9px 14px;font-size:13px}}
   #amc input{background:#141917;color:#e6ebe8;border:1px solid #2f3835;border-radius:4px;padding:3px 5px;font-size:12px}
   #amc input[type=number]{width:80px} #amc label{display:inline-flex;flex-direction:column;gap:2px;margin:0 10px 8px 0;color:#9aa6a1;font-size:11px}
   #amc .cur{outline:2px solid #5fb8b1;outline-offset:-2px} #amc .new{color:#6cc57a;font-weight:700}
@@ -413,8 +421,8 @@ function hungarian(c) {
         : [['brief', 'Today'], ['trains', 'Trains'], ['guide', 'Guide'], ['settings', 'Settings']])
       : [...(obs ? [['watch', 'Owner watch']] : []), ['guide', 'Guide'], ['settings', 'Settings']];
     if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
-    let h = `<header><h2>${esc((data && data.name) || 'Company')} advisor</h2>${tabs.map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}
-      <button class="act" data-act="refresh">Refresh</button><span class="mut" id="amc-status">${esc(status)}</span></header><div class="body">`;
+    let h = `<header><div class="hrow"><h2>${esc(shortName())} advisor</h2><button class="act" data-act="refresh">Refresh</button><span class="mut" id="amc-status">${esc(status)}</span></div>
+      <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div></header><div class="body">`;
     if (lastErr) h += `<div class="rec w">${esc(lastErr)}</div>`;
     if (tab === 'settings') h += viewSettings();
     else if (tab === 'guide') h += viewGuide();
@@ -508,6 +516,43 @@ function hungarian(c) {
     const W = 90, H = 18, lo = Math.min(...v, 60), hi = Math.max(...v, 140);
     const pts = vals.map((x, i) => x == null ? null : `${(i / (vals.length - 1) * W).toFixed(1)},${(H - (x - lo) / (hi - lo) * H).toFixed(1)}`).filter(Boolean).join(' ');
     return `<svg class="spark" width="${W}" height="${H}"><polyline points="${pts}" fill="none" stroke="#5fb8b1" stroke-width="1.5"/></svg>`;
+  }
+  // Trend line scaled to its own values (spark() is fixed to the EE range).
+  function tspark(vals, color) {
+    const v = vals.filter(x => x != null && !isNaN(x)); if (v.length < 2) return '';
+    const W = 110, H = 20, lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+    const pts = vals.map((x, i) => x == null || isNaN(x) ? null : `${(i / (vals.length - 1) * W).toFixed(1)},${(H - 2 - (x - lo) / span * (H - 4)).toFixed(1)}`).filter(Boolean).join(' ');
+    return `<svg class="spark" width="${W}" height="${H}"><polyline points="${pts}" fill="none" stroke="${color || '#5fb8b1'}" stroke-width="1.5"/></svg>`;
+  }
+  const recent = (f, n = 14) => loggedDays().slice(-n).map(f);
+  // Weekly income against this company's target, and time to the Sunday star check (18:00 TCT).
+  const targetNow = () => +((cfg.targets || {})[String(data && data.companyId)]) || 550e6;
+  function nextStarCheck() {
+    const now = new Date(), d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 18, 0, 0));
+    d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7)); if (d <= now) d.setUTCDate(d.getUTCDate() + 7);
+    const ms = d - now, dd = Math.floor(ms / 864e5), hh = Math.floor(ms % 864e5 / 36e5);
+    return dd ? `${dd} day${dd > 1 ? 's' : ''} ${hh} h` : `${hh} h ${Math.floor(ms % 36e5 / 6e4)} min`;
+  }
+  function starTile() {
+    const wk = +data.weekly || 0, tg = targetNow(), pct = Math.min(100, wk / tg * 100);
+    return `<div class="tile">This week<b>${wk ? m$(wk) : '?'}</b><div class="bar"><i class="${pct >= 100 ? 'ok' : ''}" style="width:${pct.toFixed(0)}%"></i></div><span class="mut">${pct.toFixed(0)}% of ${m$(tg)} target · star check in ${nextStarCheck()}</span></div>`;
+  }
+  // Passing rules fold into one line; failures stay in view.
+  function rulesBlock(checks) {
+    const bad = checks.filter(c => !c.ok), good = checks.filter(c => c.ok);
+    return bad.map(c => `<div class="rec w">⚠ ${c.text}</div>`).join('') + (good.length
+      ? `<details class="rules"><summary><div class="rec go">✔ ${bad.length ? good.length + ' other rules met' : 'All ' + good.length + ' rules met'} <span class="mut">(tap to see)</span></div></summary>${good.map(c => `<div class="rec">✔ ${c.text}</div>`).join('')}</details>` : '');
+  }
+  // One coloured box: green = do this, amber = hold, red = act now. Long text gets a headline and a "more".
+  function moveBox(rec, extra) {
+    const txt = rec.text || '', hold = /<b>Hold/.test(txt) || /^<b>Hold/.test(txt);
+    const cls = rec.level === 'w' ? 'bad' : hold ? 'hold' : 'go';
+    let head = txt, more = '';
+    if (txt.replace(/<[^>]+>/g, '').length > 200) {
+      const b = txt.indexOf('</b>'), cut = b < 0 ? -1 : txt.slice(b).search(/\.(\s|<|$)/);
+      if (cut > 0 && b + cut + 1 < txt.length - 20) { head = txt.slice(0, b + cut + 1); more = txt.slice(b + cut + 1); }
+    }
+    return `<div class="rec big ${cls}">${head}${more || extra ? `<details><summary>more</summary>${more}${extra ? `<div class="mut" style="margin-top:4px">${extra}</div>` : ''}</details>` : ''}</div>`;
   }
   function viewHealth() {
     const days = Object.keys(eeHist).sort().slice(-30);
@@ -815,15 +860,16 @@ function hungarian(c) {
     const stock = data.inStock || 0, last = loggedDays().slice(-1)[0];
     const bad = houseChecks().filter(c => !c.ok);
     const trains = +data.trains || 0;
-    const runTxt = rw.net < -1 ? `about <b>${(stock / -rw.net).toFixed(0)} days</b> left` : rw.net > 1 ? 'rising' : 'steady';
+    const runTxt = rw.net < -1 ? `falling ${t(-rw.net)} t/day, about ${(stock / -rw.net).toFixed(0)} days left` : rw.net > 1 ? `rising ${t(rw.net)} t/day` : 'steady';
     let h = greeting() + `<div class="tiles">
-      <div class="tile">Stock<b>${t(stock)} t</b><span class="mut">${runTxt}</span></div>
-      <div class="tile">Yesterday<b>${last && last.income != null ? m$(last.income) : '?'}</b><span class="mut">income${last && last.profit != null ? ', profit ' + m$(last.profit) : ''}</span></div>
+      ${starTile()}
+      <div class="tile">Stock<b>${t(stock)} t</b><span class="mut">${runTxt}</span>${tspark(recent(d => d.stock))}</div>
+      <div class="tile">Yesterday<b>${last && last.income != null ? m$(last.income) : '?'}</b><span class="mut">income${last && last.profit != null ? ', profit ' + (last.src === 'api' ? '≈ ' : '') + m$(last.profit) : ''}</span>${tspark(recent(d => d.profit), '#6cc57a')}</div>
       <div class="tile">Trains waiting<b>${data.trains == null ? '?' : t(trains)}</b><span class="mut">${trains >= 15 ? '<span class="wrn">use some today (max 20)</span>' : 'see the Trains tab'}</span></div></div>
-      <h3>1. What to do today</h3><div class="rec ${rec.level}" style="font-size:14px">${rec.text}</div>
-      <h3>2. Problems to fix</h3>${bad.length ? bad.map(c => `<div class="rec w">⚠ ${c.text}</div>`).join('') : '<div class="rec">✔ All house rules met. Nothing to fix.</div>'}
+      <h3>What to do today</h3>${moveBox(rec)}
+      <h3>Checks</h3>${rulesBlock(houseChecks())}
       ${!ownerReport() ? '' : reportDue()
-        ? `<h3>3. Weekly report to ${esc(cfg.owner || 'the owner')} (due)</h3><div class="rec w">Copy the weekly summary and paste it into a Torn mail to ${esc(cfg.owner || 'the owner')}.</div>
+        ? `<h3>Weekly report to ${esc(cfg.owner || 'the owner')} (due)</h3><div class="rec w">Copy the weekly summary and paste it into a Torn mail to ${esc(cfg.owner || 'the owner')}.</div>
            <p><button class="act" data-act="summary">Copy weekly summary</button> <span class="mut" id="amc-sum-msg"></span></p>`
         : `<p class="mut" style="margin-top:10px">Weekly report to ${esc(cfg.owner || 'the owner')}: next due ${nextReportText()}. <button class="act" data-act="summary">Copy now</button> <span id="amc-sum-msg"></span></p>`}
       <textarea id="amc-sum" rows="1" readonly style="position:absolute;left:-9999px"></textarea>
@@ -839,19 +885,17 @@ function hungarian(c) {
     const per = periods(), rw = runway(), cc = costCheck();
     const cur = per[per.length - 1], prev = per[per.length - 2], v = verdictOf(prev, cur), rec = recommend(per, rw);
     const last = loggedDays().slice(-1)[0];
+    const lastChangeLine = !(cur && prev) ? '' : v && v.wait ? `Last change: ${esc(cur.key)} from ${esc(cur.from)}; judged after ${v.wait} more day(s).`
+      : v ? `Last change: ${esc(cur.key)} vs ${esc(prev.key)}: sold ${sg(v.dSold)} t/day${v.dProfit != null ? ', profit ' + d$(v.dProfit) + '/day' : ''}. Verdict: <b>${v.call}</b> (normal swing about ±${t(v.se * 1.5)} t).` : '';
     let h = greeting() + `<div class="tiles">
-      <div class="tile">Last logged day<b>${last ? esc(last.day) : 'none yet'}</b><span class="mut">${last ? t(last.sold) + ' sold / ' + (last.made ? t(last.made) : '?') + ' made' : 'open the panel after 18:10 TCT each day'}</span></div>
-      <div class="tile">Stock<b>${t(data.inStock)} t</b><span class="mut">${rw.net < -1 ? 'falling ' + t(-rw.net) + ' t/day' : rw.net > 1 ? 'rising ' + t(rw.net) + ' t/day' : 'steady'}</span></div>
-      <div class="tile">Profit last day<b>${last && last.profit != null ? (last.src === 'api' ? '≈ ' : '') + m$(last.profit) : '?'}</b><span class="mut">income ${last && last.income != null ? m$(last.income) : '?'}${last && last.src === 'api' ? ' · estimate from today\'s wages; paste Torn\'s company records for the exact figure' : ''}</span></div></div>
-      <h3>Next move</h3><div class="rec ${rec.level}">${rec.text}</div>
-      <h3>House rule checks</h3>${houseChecks().map(c => `<div class="rec ${c.ok ? '' : 'w'}">${c.ok ? '✔ ' : '⚠ '}${c.text}</div>`).join('')}
+      ${starTile()}
+      <div class="tile">Last logged day<b>${last ? esc(last.day) : 'none yet'}</b><span class="mut">${last ? t(last.sold) + ' sold / ' + (last.made ? t(last.made) : '?') + ' made' : 'open the panel after 18:10 TCT each day'}</span>${tspark(recent(d => d.sold))}</div>
+      <div class="tile">Stock<b>${t(data.inStock)} t</b><span class="mut">${rw.net < -1 ? 'falling ' + t(-rw.net) + ' t/day' : rw.net > 1 ? 'rising ' + t(rw.net) + ' t/day' : 'steady'}</span>${tspark(recent(d => d.stock))}</div>
+      <div class="tile">Profit last day<b>${last && last.profit != null ? (last.src === 'api' ? '≈ ' : '') + m$(last.profit) : '?'}</b><span class="mut">income ${last && last.income != null ? m$(last.income) : '?'}${last && last.src === 'api' ? ' · ≈ estimate until Torn\'s records are pasted' : ''}</span>${tspark(recent(d => d.profit), '#6cc57a')}</div></div>
+      <h3>Next move</h3>${moveBox(rec, lastChangeLine)}
+      <h3>Checks</h3>${rulesBlock(houseChecks())}
       ${ownerReport() ? `<p><button class="act" data-act="summary">Copy summary for ${esc(cfg.owner)}</button> <span class="mut" id="amc-sum-msg">Weekly: paste it into a Torn mail to ${esc(cfg.owner)} each Sunday.</span></p>` : ''}
       <textarea id="amc-sum" rows="1" readonly style="position:absolute;left:-9999px"></textarea>`;
-    if (cur && prev) {
-      h += `<h3>Last change</h3>`;
-      if (v && v.wait) h += `<div class="rec">Changed to <b>${esc(cur.key)}</b> on ${esc(cur.from)}. Needs ${v.wait} more day(s) before it can be judged.</div>`;
-      else if (v) h += `<div class="rec ${v.call === 'sales down' ? 'w' : ''}"><b>${esc(cur.key)}</b> vs before (<span class="mut">${esc(prev.key)}</span>): sold ${sg(v.dSold)} t/day${v.dProfit != null ? ', profit ' + d$(v.dProfit) + '/day' : ''}. Verdict: <b>${v.call}</b> <span class="mut">(normal day-to-day swing about ±${t(v.se * 1.5)} t)</span>.</div>`;
-    }
     if (cc.notes.length || cc.over.length) {
       h += `<h3>Costs</h3>${cc.notes.map(n => `<div class="rec w">${esc(n)}</div>`).join('')}`;
       if (cc.over.length) h += `<p class="mut">Paid more than ${cc.mult}× their highest working stat:</p><div class="sc"><table><tr><th class="l">Employee</th><th class="l">Role</th><th>Wage</th><th>${cc.mult}× formula</th><th>Over by</th></tr>${cc.over.map(x =>
@@ -1101,6 +1145,8 @@ function hungarian(c) {
       <label>Bank floor (days of wages + ads)<input type="number" step="1" data-house="bankDays" value="${cfg.house.bankDays}"></label>
       <label>Income benchmark $m/day (watch mode)<input type="number" step="1" data-house="minIncome" value="${cfg.house.minIncome}"></label>
       <label>Owner (who the weekly summary goes to; hidden automatically if that is you)<input type="text" data-cfgs="owner" value="${esc(cfg.owner)}"></label>
+      <label>Weekly income target for this company ($m, shown in the This week tile)<input type="number" step="10" data-target="1" value="${(targetNow() / 1e6).toFixed(0)}"></label>
+      <label>Storage cap for this company (t)<input type="number" step="1000" data-percap="1" value="${capNow()}"></label>
       <label>Director here since (YYYY-MM-DD; older days and pasted rows are ignored)<input type="text" data-cfgs="since" value="${esc(cfg.since || '')}" placeholder="${esc(sinceNow() || '')}"></label>
       <label style="min-width:260px">Agreed wages that must not change (name=wage, e.g. scorp=0, Bob=2.5m)<input type="text" data-cfgs="fixedWages" value="${esc(cfg.fixedWages)}" style="width:260px"></label>
       <h3>Owner watch mode</h3><p class="mut">For when you are no longer the director. Enter the company's ID (the number in its company profile link). If your key can't read the director view, the panel shows the company's public figures instead: income, customers, staff, roles and inactive staff, logged daily with alerts.</p>
@@ -1118,7 +1164,7 @@ function hungarian(c) {
       <h3>Demand and production model</h3>
       ${fld('D0', 'Base demand at $0 ads (t)')}${fld('refPrice', 'Reference price $')}${fld('adA', 'Max ad lift')}${fld('adK', 'Ad scale $m')}${fld('elast', 'Price elasticity')}
       ${fld('prodBase', 'Non-MO production (t)')}${fld('prodPerMO', 'Per MO at reference EE (t)')}${fld('refEE', 'Reference MO EE')}${fld('meLoss', 'Tonnes lost without a Mine Engineer')}${fld('otherCosts', 'Other daily costs $')}
-      ${fld('refSE', 'Sales Executive EE the demand figures assume')}${fld('seElast', 'Demand elasticity to SE EE')}${fld('warehouseCap', 'Storage cap (t)')}
+      ${fld('refSE', 'Sales Executive EE the demand figures assume')}${fld('seElast', 'Demand elasticity to SE EE')}
       <p><button class="act" data-act="clearhist">Clear stored history</button> <span class="mut">${Object.keys(snaps).length} report days stored.</span></p>`;
   }
 
@@ -1157,5 +1203,7 @@ function hungarian(c) {
     else if (el.dataset.adv) { cfg.advanced = el.checked; saveCfg(); render(); }
     else if (el.dataset.house) { cfg.house[el.dataset.house] = parseFloat(el.value) || 0; saveCfg(); }
     else if (el.id === 'amc-fitprice') { cfg.fitPrice = el.checked; saveCfg(); }
+    else if (el.dataset.target && data) { cfg.targets = Object.assign({}, cfg.targets, { [String(data.companyId)]: (parseFloat(el.value) || 0) * 1e6 }); saveCfg(); }
+    else if (el.dataset.percap && data) { cfg.caps = Object.assign({}, cfg.caps, { [String(data.companyId)]: parseFloat(el.value) || 0 }); saveCfg(); }
   });
 })();
