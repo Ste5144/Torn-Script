@@ -19,6 +19,7 @@ Tampermonkey userscripts for Torn City (torn.com). All scripts are display-only:
 | War Board | Faction pages (`factions.php`) | Public (+ FFScouter key) | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/archer-war-board.user.js) |
 | Bazaar Scalper | Any player's bazaar (`bazaar.php`); Deals tab also on the Item Market | Public | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-bazaar-scalper.user.js) |
 | Sell Advisor | Your bazaar's Add items page; panel on Items and Bazaar | Limited | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-sell-advisor.user.js) |
+| CT Navigator | Christmas Town (`christmas_town.php`) | None | [Install](https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-ct-navigator.user.js) |
 
 ## Installing
 
@@ -332,3 +333,21 @@ Shows where each item you own nets the most (bazaar, item market, city shop, a s
 | 1.1.0 | 30 Nov 2026 | Price line under each item on the bazaar Add items page; click the bazaar price to fill the box. Inventory read per category (the API rejects "All"), falling back to the items on the page. |
 | 1.0.0 | 30 Nov 2026 | First version: panel ranking every item by sell route. |
 
+## CT Navigator
+
+A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fork). It shows an arrow, compass point and step count to the next place to go. It never moves you or clicks anything, and it uses no API key and no outside sites: it reads the map data Torn already sends your browser.
+
+- **Route (Snowglobe quest):** the 20 steps of the 2026 Snowglobe guide from the forums, with coordinates where the guide gives them. Prev and Next move between steps.
+- **Pickups on the way:** in Route and Custom modes, a gift, key or chest is added as a detour if it costs no more than your limit in extra steps (default 6). Extra = (you to item) + (item to goal) − (you to goal). Chests and keys win ties over gifts. An orange arrow marks a detour; green is the goal.
+- **Collect:** free roam, best value per step (gold chest > silver and combination chests > bronze chests and keys > gifts).
+- **Nearest:** the closest enabled item.
+- **Remember items:** Torn only sends items near you. Items that scroll out of view are kept for 10 minutes and dropped when you come back and they are gone. Memory clears when you change map.
+- **Settings:** item types to collect, maximum extra steps, Flip N/S and Flip E/W (if the arrow points the wrong way), and Debug (logs the map response to the console).
+- **Limits:** direction is a straight line, so it does not know about walls, rivers or ice cracks. If the panel keeps saying "Position unknown" after a move, turn on Debug, move one step and check the "[CT Nav] response" console entry for where Torn puts your position.
+
+### Versions
+
+| Version | Date | Changes |
+|---|---|---|
+| 1.1.0 | 20 Dec 2026 | Route mode with pickups on the way (max extra steps setting), Collect mode by value, item memory for items out of view, type filters. |
+| 1.0.0 | 20 Dec 2026 | First version: arrow and step count to the nearest item, Snowglobe quest steps, custom coordinates. |

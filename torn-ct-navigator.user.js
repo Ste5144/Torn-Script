@@ -1,0 +1,381 @@
+// ==UserScript==
+// @name         CT Navigator (companion to CT Helper+)
+// @namespace    sterlingarcher.ct.navigator
+// @version      1.1.0
+// @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Collect mode picks the best-value item nearby. Takes no game actions.
+// @match        https://www.torn.com/christmas_town.php*
+// @grant        unsafeWindow
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addStyle
+// @run-at       document-start
+// @homepageURL  https://github.com/Ste5144/Torn-Script
+// @updateURL    https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-ct-navigator.user.js
+// @downloadURL  https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-ct-navigator.user.js
+// ==/UserScript==
+
+/*
+ * What this does
+ *  - Reads the map data Torn already sends to your browser (same method CT Helper+ uses).
+ *  - Shows an arrow, compass point and step count to the next place to go.
+ *  - Never moves you, clicks, or sends any request. No API key, no external sites.
+ *
+ * Modes
+ *  - Route:   follow the Snowglobe quest steps; detour for items within your "max extra steps".
+ *  - Custom:  same as Route but to coordinates you type in.
+ *  - Collect: free roam; picks the best item by value per step (chests and keys rank above gifts).
+ *  - Nearest: simply the closest enabled item.
+ *
+ * Limits
+ *  - Straight-line only. It does not know about walls, rivers or ice cracks.
+ *  - Torn only sends items near you. "Remember items" keeps ones that scroll out of view
+ *    for 10 minutes, and drops them when you come back and they are gone.
+ *  - If the arrow points the wrong way, tick "Flip N/S" or "Flip E/W".
+ *  - If "Position unknown" persists after moving, tick "Debug", move one step, and send
+ *    the "[CT Nav] response" console entry.
+ */
+
+(function () {
+    'use strict';
+
+    const W = unsafeWindow;
+    const STORE = 'ctnav_state_v1';
+    const DEFAULTS = {
+        mode: 'route', step: 0, custom: null, pickup: true, maxDetour: 6, remember: true, viewR: 6,
+        types: { gift: true, key: true, chest: true, combo: true },
+        flipX: false, flipY: false, collapsed: false, debug: false
+    };
+    const saved = GM_getValue(STORE, {});
+    const state = Object.assign({}, DEFAULTS, saved, { types: Object.assign({}, DEFAULTS.types, saved.types || {}) });
+    const save = () => GM_setValue(STORE, state);
+
+    let pos = null;            // { x, y }
+    let items = [];            // items in the latest response
+    const mem = new Map();     // remembered items: "x,y" -> item + seen
+
+    // Value weighting for Collect mode and detour tie-breaks (higher = more worth it)
+    const PRI = {
+        'Gold chest': 5, 'Silver chest': 4, 'Combination chest': 4, 'Bronze chest': 3,
+        'Golden key': 3, 'Silver key': 3, 'Bronze key': 3, 'Mystery gift': 2
+    };
+
+    // ---------- Snowglobe quest (CT 2026), summarised from the community forum guide ----------
+    const QUEST = [
+        { t: 'Go to the crystal cave entrance.', x: 78, y: 59 },
+        { t: 'Inside the cave, head to the far south-east and walk straight through the room full of penguins.' },
+        { t: 'Go north-east through the Pingu room, north through the zombie halls, north through the smeltery, then loop west and enter the cave at the end of the path.' },
+        { t: 'Talk to the large central goblin to start the puzzle. Use the minecart to unlock fast travel. Carts: north of fast travel = platinum, gold, silver, coal. South = crystal, iron, gold (upper) / tin (lower), coal. One item at a time; red bins discard.' },
+        { t: 'Ti wants IRON.', x: 131, y: -132 },
+        { t: 'Do wants TIN.', x: 106, y: -129 },
+        { t: 'Far wants GOLD.', x: 100, y: -142 },
+        { t: 'Mi wants CRYSTAL.', x: 127, y: -124 },
+        { t: 'Re wants COAL.', x: 119, y: -125 },
+        { t: 'Sol wants SILVER.', x: 106, y: -141 },
+        { t: 'La wants PLATINUM.', x: 139, y: -141 },
+        { t: 'Talk to the large goblin repeatedly until he gives you the NECKLACE. You cannot progress without it.' },
+        { t: 'Take silver from a cart, go back to the penguin room and talk to a few penguins. If none mention silver or the fortune teller, go back a step.' },
+        { t: 'Return to spawn using the circular-arrows icon next to your coordinates.' },
+        { t: 'Fortune teller at the carnival. Keep stepping between her and the opposite chair until her dialogue finishes. "Closed" means no necklace.', x: 157, y: 27 },
+        { t: 'Go north behind the tent and follow the frozen river. AVOID LARGE CRACKS. At the bridge you cannot pass under, exit east, cross the road, follow the fence north to the footbridge, rejoin the river. Target: crashed car.', x: 176, y: 123 },
+        { t: 'Head north-east to the road, then north to the prison gate. Press the green button. Keep away from the convict.', x: 184, y: 158 },
+        { t: 'Through the hole in the fence and round the perimeter to the only tower that opens.', x: 200, y: 157 },
+        { t: 'Climb the tower. Take the keycard left of the sleeping guard (hug the south wall, then go north). Do not walk into the guard. Locked door = go back to the fortune teller.' },
+        { t: 'Use the keycard on the terminal at the bottom, go through the no-entry door, turn left, count to the 6th cell, enter the igloo and talk to the penguin until you get the ornament.' }
+    ];
+
+    // ---------- Read map data (passive) ----------
+    const prevFetch = W.fetch;
+    W.fetch = async function (input, init) {
+        const res = await prevFetch.apply(this, arguments);
+        try {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (url.includes('christmas_town.php') && (url.includes('q=move') || url.includes('q=initMap'))) {
+                const fresh = url.includes('q=initMap');
+                res.clone().json().then(d => onMapData(d, fresh)).catch(() => {});
+            }
+        } catch (e) { /* ignore */ }
+        return res;
+    };
+
+    function onMapData(data, fresh) {
+        if (state.debug) console.log('[CT Nav] response', data);
+        if (fresh) mem.clear(); // new map or reload: coordinates may belong to a different map
+        const p = extractPos(data) || domPos();
+        if (p) pos = p;
+        const list = data && data.mapData && data.mapData.items;
+        if (Array.isArray(list)) items = list.map(classify).filter(Boolean);
+        updateMemory(Array.isArray(list));
+        render();
+    }
+
+    function extractPos(data) {
+        const md = (data && data.mapData) || {};
+        const candidates = [md.position, data && data.position, md.user && md.user.position, md.player && md.player.position];
+        for (const c of candidates) {
+            if (c && Number.isFinite(+c.x) && Number.isFinite(+c.y)) return { x: +c.x, y: +c.y };
+        }
+        return null;
+    }
+
+    function domPos() {
+        const el = document.querySelector('[class*="coordinates"], [class*="Coordinates"], [class*="coords"]');
+        const m = el && el.textContent.match(/(-?\d+)\s*[,\s]\s*(-?\d+)/);
+        return m ? { x: +m[1], y: +m[2] } : null;
+    }
+
+    function classify(it) {
+        const url = (it && it.image && it.image.url) || '';
+        const p = it && it.position;
+        if (!p) return null;
+        let type = 'gift', name = 'Mystery gift';
+        if (url.includes('/keys/')) {
+            type = 'key';
+            name = url.includes('gold') ? 'Golden key' : url.includes('silver') ? 'Silver key' : 'Bronze key';
+        } else if (url.includes('/combinationChest/')) {
+            type = 'combo'; name = 'Combination chest';
+        } else if (url.includes('/chests/')) {
+            type = 'chest';
+            name = url.includes('1.gif') ? 'Gold chest' : url.includes('2.gif') ? 'Silver chest' : 'Bronze chest';
+        }
+        return { type, name, x: +p.x, y: +p.y };
+    }
+
+    const key = i => `${i.x},${i.y}`;
+    const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); // diagonal moves allowed
+
+    function updateMemory(haveList) {
+        const now = Date.now();
+        const current = new Set(items.map(key));
+        for (const [k, m] of mem) {
+            const missingInView = haveList && pos && dist(m, pos) <= state.viewR && !current.has(k);
+            const steppedOn = pos && dist(m, pos) === 0;
+            if (missingInView || steppedOn || now - m.seen > 10 * 60 * 1000) mem.delete(k);
+        }
+        for (const i of items) mem.set(key(i), Object.assign({}, i, { seen: now }));
+    }
+
+    function pool() {
+        const src = state.remember ? [...mem.values()] : items;
+        return src.filter(i => state.types[i.type] && !(pos && dist(i, pos) === 0));
+    }
+
+    // ---------- Planning ----------
+    function goal() {
+        if (state.mode === 'route') {
+            const s = QUEST[state.step];
+            return s && s.x !== undefined ? { name: `Quest step ${state.step + 1}`, x: s.x, y: s.y } : null;
+        }
+        if (state.mode === 'custom') return state.custom;
+        return null;
+    }
+
+    function plan() {
+        if (!pos) return {};
+        const P = pool();
+        const g = goal();
+
+        if (state.mode === 'route' || state.mode === 'custom') {
+            if (!state.pickup || !P.length) return { t: g, g };
+            const base = g ? dist(pos, g) : 0;
+            let best = null, bestCost = Infinity;
+            for (const i of P) {
+                const extra = g ? dist(pos, i) + dist(i, g) - base : dist(pos, i);
+                if (extra > state.maxDetour) continue;
+                const cost = extra - PRI[i.name] * 0.5 + dist(pos, i) * 0.01;
+                if (cost < bestCost) { bestCost = cost; best = Object.assign({}, i, { extra }); }
+            }
+            return { t: best || g, g, detour: best };
+        }
+
+        if (!P.length) return {};
+        if (state.mode === 'collect') {
+            const best = P.reduce((b, i) => (PRI[i.name] / (dist(pos, i) + 1) > PRI[b.name] / (dist(pos, b) + 1) ? i : b));
+            return { t: best };
+        }
+        return { t: P.reduce((b, i) => (dist(pos, i) < dist(pos, b) ? i : b)) }; // nearest
+    }
+
+    function vec(t) {
+        let dx = t.x - pos.x, dy = t.y - pos.y;
+        if (state.flipX) dx = -dx;
+        if (state.flipY) dy = -dy;
+        const steps = Math.max(Math.abs(dx), Math.abs(dy));
+        const deg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360; // 0 = north, clockwise
+        const pts = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+        return { dx, dy, steps, deg, comp: steps === 0 ? 'HERE' : pts[Math.round(deg / 45) % 8] };
+    }
+
+    // ---------- UI ----------
+    GM_addStyle(`
+#ctnav{position:fixed;right:16px;bottom:16px;width:270px;z-index:999998;background:rgba(23,32,42,.92);color:#d5d8dc;
+ border:2px solid #2e4053;border-radius:8px;font:12px/1.4 'Segoe UI',Arial,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.6)}
+#ctnav .hd{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#1b2631;border-radius:6px 6px 0 0;font-weight:bold;color:#5dade2}
+#ctnav .hd button{background:none;border:none;color:#d5d8dc;cursor:pointer;font-size:14px}
+#ctnav .bd{padding:8px;max-height:70vh;overflow-y:auto}
+#ctnav select,#ctnav input[type=number]{background:#17202a;color:#d5d8dc;border:1px solid #34495e;border-radius:4px;padding:2px 4px}
+#ctnav input[type=number]{width:52px}
+#ctnav .btn{background:#2980b9;color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;margin:2px}
+#ctnav .arrow{font-size:42px;line-height:1;display:inline-block;transition:transform .2s;color:#53d187}
+#ctnav .arrow.detour{color:#f5b041}
+#ctnav .tgt{display:flex;align-items:center;gap:10px;margin:8px 0;padding:6px;background:rgba(0,0,0,.25);border-radius:6px}
+#ctnav .big{font-size:18px;font-weight:bold;color:#fff}
+#ctnav .muted{color:#85929e}
+#ctnav .step{background:rgba(0,0,0,.25);border-radius:6px;padding:6px;margin:6px 0}
+#ctnav ul{margin:4px 0 0;padding-left:16px}
+#ctnav label{margin-right:8px;cursor:pointer;white-space:nowrap}
+#ctnav details{margin-top:6px}
+#ctnav summary{cursor:pointer;color:#5dade2}
+#ctnav.collapsed .bd{display:none}
+`);
+
+    let root;
+    function build() {
+        if (document.getElementById('ctnav')) return;
+        root = document.createElement('div');
+        root.id = 'ctnav';
+        if (state.collapsed) root.classList.add('collapsed');
+        root.innerHTML = `
+<div class="hd"><span>🧭 CT Navigator</span><button data-a="toggle" title="Minimise">▁</button></div>
+<div class="bd">
+  <div id="ctnav-pos" class="muted">Position unknown, move one step.</div>
+  <div style="margin-top:6px">Mode:
+    <select id="ctnav-mode">
+      <option value="route">Route: Snowglobe quest + pickups</option>
+      <option value="custom">Route: custom coords + pickups</option>
+      <option value="collect">Collect: best value nearby</option>
+      <option value="nearest">Nearest item</option>
+    </select>
+  </div>
+  <div id="ctnav-quest" style="display:none">
+    <div class="step" id="ctnav-steptext"></div>
+    <button class="btn" data-a="prev">◀ Prev</button>
+    <span id="ctnav-stepno" class="muted"></span>
+    <button class="btn" data-a="next">Next ▶</button>
+  </div>
+  <div id="ctnav-custom" style="display:none;margin-top:6px">
+    X <input type="number" id="ctnav-cx"> Y <input type="number" id="ctnav-cy">
+    <button class="btn" data-a="setcustom">Set</button>
+  </div>
+  <div id="ctnav-out"></div>
+  <details>
+    <summary>Settings</summary>
+    <div style="margin-top:4px">
+      <label><input type="checkbox" id="ctnav-pickup"> Pick up on the way</label><br>
+      Max extra steps for a pickup: <input type="number" id="ctnav-detour" min="0" max="40"><br>
+      Collect:
+      <label><input type="checkbox" data-type="gift"> Gifts</label>
+      <label><input type="checkbox" data-type="key"> Keys</label><br>
+      <label><input type="checkbox" data-type="chest"> Key chests</label>
+      <label><input type="checkbox" data-type="combo"> Combo chests</label><br>
+      <label><input type="checkbox" id="ctnav-rem"> Remember items out of view (10 min)</label><br>
+      <label><input type="checkbox" id="ctnav-fy"> Flip N/S</label>
+      <label><input type="checkbox" id="ctnav-fx"> Flip E/W</label>
+      <label><input type="checkbox" id="ctnav-dbg"> Debug</label>
+    </div>
+  </details>
+</div>`;
+        document.body.appendChild(root);
+
+        const $ = id => root.querySelector('#' + id);
+        $('ctnav-mode').value = state.mode;
+        $('ctnav-pickup').checked = state.pickup;
+        $('ctnav-detour').value = state.maxDetour;
+        $('ctnav-rem').checked = state.remember;
+        $('ctnav-fy').checked = state.flipY;
+        $('ctnav-fx').checked = state.flipX;
+        $('ctnav-dbg').checked = state.debug;
+        root.querySelectorAll('[data-type]').forEach(cb => { cb.checked = !!state.types[cb.dataset.type]; });
+        if (state.custom) { $('ctnav-cx').value = state.custom.x; $('ctnav-cy').value = state.custom.y; }
+
+        const bind = (id, fn) => $(id).addEventListener('change', e => { fn(e.target); save(); render(); });
+        bind('ctnav-mode', t => { state.mode = t.value; });
+        bind('ctnav-pickup', t => { state.pickup = t.checked; });
+        bind('ctnav-detour', t => { const n = parseInt(t.value, 10); state.maxDetour = Number.isFinite(n) ? Math.max(0, n) : 6; });
+        bind('ctnav-rem', t => { state.remember = t.checked; });
+        bind('ctnav-fy', t => { state.flipY = t.checked; });
+        bind('ctnav-fx', t => { state.flipX = t.checked; });
+        bind('ctnav-dbg', t => { state.debug = t.checked; });
+        root.querySelectorAll('[data-type]').forEach(cb => cb.addEventListener('change', () => {
+            state.types[cb.dataset.type] = cb.checked; save(); render();
+        }));
+
+        root.addEventListener('click', e => {
+            const a = e.target.closest('[data-a]');
+            if (!a) return;
+            const act = a.getAttribute('data-a');
+            if (act === 'toggle') { state.collapsed = !state.collapsed; root.classList.toggle('collapsed', state.collapsed); }
+            if (act === 'prev') state.step = Math.max(0, state.step - 1);
+            if (act === 'next') state.step = Math.min(QUEST.length - 1, state.step + 1);
+            if (act === 'setcustom') {
+                const x = parseInt($('ctnav-cx').value, 10), y = parseInt($('ctnav-cy').value, 10);
+                state.custom = Number.isFinite(x) && Number.isFinite(y) ? { name: `Custom ${x}, ${y}`, x, y } : null;
+            }
+            save(); render();
+        });
+        render();
+    }
+
+    function targetBlock(t, cls, sub) {
+        const v = vec(t);
+        const ew = v.dx === 0 ? '' : `${Math.abs(v.dx)} ${v.dx > 0 ? 'E' : 'W'}`;
+        const ns = v.dy === 0 ? '' : `${Math.abs(v.dy)} ${v.dy > 0 ? 'N' : 'S'}`;
+        return `<div class="tgt">
+            <span class="arrow ${cls}" style="transform:rotate(${v.deg}deg)">${v.steps === 0 ? '●' : '↑'}</span>
+            <div><div class="big">${v.comp}${v.steps ? ' · ' + v.steps + ' steps' : ''}</div>
+            <div>${t.name} at ${t.x}, ${t.y}</div>
+            <div class="muted">${[ew, ns].filter(Boolean).join(', ') || 'Arrived'}${sub ? ' · ' + sub : ''}</div></div></div>`;
+    }
+
+    function render() {
+        if (!root) return;
+        const $ = id => root.querySelector('#' + id);
+
+        if (!pos) { const p = domPos(); if (p) pos = p; }
+        $('ctnav-pos').textContent = pos
+            ? `You: ${pos.x}, ${pos.y} · tracking ${pool().length} item(s)`
+            : 'Position unknown, move one step.';
+        $('ctnav-quest').style.display = state.mode === 'route' ? 'block' : 'none';
+        $('ctnav-custom').style.display = state.mode === 'custom' ? 'block' : 'none';
+
+        if (state.mode === 'route') {
+            const s = QUEST[state.step];
+            $('ctnav-steptext').textContent = s.t + (s.x !== undefined ? ` (${s.x}, ${s.y})` : '');
+            $('ctnav-stepno').textContent = `${state.step + 1} / ${QUEST.length}`;
+        }
+
+        const out = $('ctnav-out');
+        if (!pos) { out.innerHTML = ''; return; }
+        const { t, g, detour } = plan();
+
+        if (!t) {
+            out.innerHTML = `<div class="muted" style="margin-top:8px">${
+                state.mode === 'route' ? 'No coordinates for this step and nothing to pick up close by. Follow the text, then press Next.' :
+                state.mode === 'custom' ? 'Enter coordinates and press Set.' : 'Nothing enabled in view. Keep moving.'}</div>`;
+            return;
+        }
+
+        let html = '';
+        if (detour) {
+            html += `<div style="color:#f5b041;margin-top:6px">Pickup first (+${detour.extra} extra step${detour.extra === 1 ? '' : 's'}):</div>`;
+            html += targetBlock(detour, 'detour');
+            if (g) html += `<div class="muted">Then: ${g.name} at ${g.x}, ${g.y} (${dist(pos, g)} steps from here)</div>`;
+        } else {
+            html += targetBlock(t, '');
+        }
+
+        if (state.mode === 'route' && g && dist(pos, g) <= 1 && !detour) {
+            html += `<div style="color:#53d187">At this step's location. Do the action, then press Next.</div>`;
+        }
+
+        const others = pool().filter(i => !(t && key(i) === key(t)))
+            .map(i => ({ i, d: dist(pos, i) })).sort((a, b) => a.d - b.d).slice(0, 4);
+        if (others.length) {
+            html += `<div class="muted" style="margin-top:4px">Also tracked:</div><ul>${others
+                .map(o => `<li>${o.i.name}: ${vec(o.i).comp} ${o.d} (${o.i.x}, ${o.i.y})</li>`).join('')}</ul>`;
+        }
+        out.innerHTML = html;
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
+    else build();
+})();
