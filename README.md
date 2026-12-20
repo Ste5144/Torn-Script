@@ -345,6 +345,10 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 - **Saved chests:** press **📌 Save** on a locked chest, or tick **Auto-save locked chests** in Settings, to keep it until you open it or press ✖, even after a reload. The saved list shows distance and whether you now hold the key (green ✅). Saved chests belong to the map you saw them on, and are dropped if you come back within view and Torn no longer shows them.
 - **Remember items:** Torn only sends items near you. Items that scroll out of view are kept for 10 minutes and dropped when you come back and they are gone. Memory clears when you change map.
 - **Two arrows side by side:** **You're walking** (the direction of your last step) and **Target** (the pickup, quest point or custom coordinates, with distance). Below them, ✅ on course, ↻ slightly off or ✖ wrong way compares your walking direction with the target, or with the guide's direction on legs that have no coordinates. On those legs the Target arrow points at the next quest point that has coordinates. Cave legs with no coordinates (SE, NE, N, N, W) show the guide's direction instead of a straight line to the goblins.
+- **Map memory and mini-map:** every square you stand on is recorded with the walls Torn reports around it (`currentBlocking`), plus the scenery within about 8 squares (cave floor, cliffs, gates) and the live positions of named NPCs. The mini-map (31 × 31 squares, north up) shows walked squares, red wall marks, likely obstacles, items, NPCs, the target (green) and you (white). Stored per map in Tampermonkey.
+- **Map route:** a path to the target over the recorded map that never crosses a recorded wall (walked squares preferred, unknown ground guessed). Shows the next step's direction and how much of the route is on walked squares. It improves each time you walk an area.
+- **Goblins by live position:** goblin steps point at the goblin's real position from Torn's data (they move; Ti was at 131, −134, not the guide's 131, −132), falling back to the guide's coordinates.
+- **Export / Import:** copy the recorded map to share with faction mates or move to another device; Import merges it into yours.
 - **Moving the panel:** drag the title bar to put it anywhere; it stays there after a reload. Double-click the title bar to send it back to the bottom-right corner.
 - **Settings:** item types to collect, maximum extra steps, Flip N/S and Flip E/W (if the arrow points the wrong way), and Debug (logs the map response to the console).
 - **Limits:** direction is a straight line, so it does not know about walls, rivers or ice cracks. If the panel keeps saying "Position unknown" after a move, turn on Debug, move one step and check the "[CT Nav] response" console entry for where Torn puts your position.
@@ -353,6 +357,7 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.6.0 | 20 Dec 2026 | Map memory: walls from currentBlocking, scenery and NPC positions recorded per map. Mini-map, map route (A* around recorded walls), goblin steps use live NPC positions, Export/Import. |
 | 1.5.1 | 20 Dec 2026 | Two arrows side by side: You're walking and Target (always shown; on legs without coordinates, the next quest point). Guide direction and on-course check underneath. |
 | 1.5.0 | 20 Dec 2026 | Heading arrow with on-course check. Cave walk split into the guide's legs (SE, NE, N, N, W), each pointing the guide's way rather than straight at the goblins. |
 | 1.4.0 | 20 Dec 2026 | Quest moves on by itself: into the cave (y below 0), out of the cave, and on reaching the crashed car (setting, on by default). Cave walking steps point roughly at the goblin area. |

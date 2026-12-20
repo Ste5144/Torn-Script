@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.5.1
+// @version      1.6.0
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -56,7 +56,7 @@
     const DEFAULTS = {
         mode: 'route', step: 0, custom: null, pickup: true, maxDetour: 6, remember: true, viewR: 6,
         types: { gift: true, key: true, chest: true, combo: true },
-        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false, panelPos: null, autoStep: true,
+        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false, panelPos: null, autoStep: true, showMap: true,
         flipX: false, flipY: false, collapsed: false, debug: false
     };
     const saved = GM_getValue(STORE, {});
@@ -91,13 +91,13 @@
         { t: 'Head north through the smeltery.', dir: 'N' },
         { t: 'Loop round to the west and enter the cave at the end of the path.', dir: 'W' },
         { t: 'Talk to the large central goblin to start the puzzle. Use the minecart to unlock fast travel. Carts: north of fast travel = platinum, gold, silver, coal. South = crystal, iron, gold (upper) / tin (lower), coal. One item at a time; red bins discard.' },
-        { t: 'Ti wants IRON.', x: 131, y: -132 },
-        { t: 'Do wants TIN.', x: 106, y: -129 },
-        { t: 'Far wants GOLD.', x: 100, y: -142 },
-        { t: 'Mi wants CRYSTAL.', x: 127, y: -124 },
-        { t: 'Re wants COAL.', x: 119, y: -125 },
-        { t: 'Sol wants SILVER.', x: 106, y: -141 },
-        { t: 'La wants PLATINUM.', x: 139, y: -141 },
+        { t: 'Ti wants IRON.', x: 131, y: -132, npc: 'Ti' },
+        { t: 'Do wants TIN.', x: 106, y: -129, npc: 'Do' },
+        { t: 'Far wants GOLD.', x: 100, y: -142, npc: 'Far' },
+        { t: 'Mi wants CRYSTAL.', x: 127, y: -124, npc: 'Mi' },
+        { t: 'Re wants COAL.', x: 119, y: -125, npc: 'Re' },
+        { t: 'Sol wants SILVER.', x: 106, y: -141, npc: 'Sol' },
+        { t: 'La wants PLATINUM.', x: 139, y: -141, npc: 'La' },
         { t: 'Talk to the large goblin repeatedly until he gives you the NECKLACE. You cannot progress without it.' },
         { t: 'Take silver from a cart, go back to the penguin room and talk to a few penguins. If none mention silver or the fortune teller, go back a step.' },
         { t: 'Return to spawn using the circular-arrows icon next to your coordinates. This step ticks itself off when you are out of the cave.', done: 'leaveCave' },
@@ -129,7 +129,7 @@
         if (state.debug) console.log('[CT Nav] response', data);
         lastData[fresh ? 'initMap' : 'move'] = data;
         if (fresh) {
-            mem.clear(); mapId = detectMap(data); // new map or reload
+            mem.clear(); mapId = detectMap(data); loadMapMem(); // new map or reload
             const mm = data && data.mapData && data.mapData.map;
             mapName = (mm && mm.name) || '';
         }
@@ -147,6 +147,7 @@
             if (k) { state.keys = k; state.keySource = 'from game'; save(); }
         }
         updateMemory(Array.isArray(list));
+        recordMap(data);
         checkAutoStep();
         render();
     }
@@ -318,11 +319,150 @@
         return p;
     }
 
+    // ---------- Map memory (records the map as you walk) ----------
+    // tiles["x,y"] = bitmask: 1 = you stood here; 2..256 = blocked direction (from Torn's currentBlocking)
+    // objs["x,y"]  = 'W' likely obstacle, 'F' floor/path, 'G' gate, 'O' other scenery
+    // npcs[name]   = { x, y, t } latest position of named NPCs (goblins etc.)
+    const BLOCK_DIRS = [
+        ['top', 0, 1], ['rightTop', 1, 1], ['right', 1, 0], ['rightBottom', 1, -1],
+        ['bottom', 0, -1], ['leftBottom', -1, -1], ['left', -1, 0], ['leftTop', -1, 1]
+    ];
+    let mapMem = { tiles: {}, objs: {}, npcs: {} };
+    let mapDirty = false, mapSaveTimer = null;
+    const mapKey = () => 'ctnav_map_' + mapId;
+    function loadMapMem() {
+        const m = GM_getValue(mapKey(), null);
+        mapMem = m && m.tiles ? Object.assign({ tiles: {}, objs: {}, npcs: {} }, m) : { tiles: {}, objs: {}, npcs: {} };
+    }
+    function saveMapMemSoon() {
+        mapDirty = true;
+        if (mapSaveTimer) return;
+        mapSaveTimer = setTimeout(() => { mapSaveTimer = null; if (mapDirty) { GM_setValue(mapKey(), mapMem); mapDirty = false; } }, 4000);
+    }
+    function objCode(cat) {
+        const c = String(cat || '');
+        if (/cliff|wall|road blocks|trees|housing|pub|fence|rock|building|ice block|water/i.test(c)) return 'W';
+        if (/gate/i.test(c)) return 'G';
+        if (/ground|path|road|snow|area cave|floor|ice cave|bridge/i.test(c)) return 'F';
+        return 'O';
+    }
+    function recordMap(data) {
+        const md = data && data.mapData;
+        if (!md) return;
+        const T = mapMem.tiles;
+        if (pos) {
+            let v = (T[key(pos)] || 0) | 1;
+            const cb = md.currentBlocking;
+            if (cb) BLOCK_DIRS.forEach(([n], i) => { if (cb[n]) v |= (2 << i); else v &= ~(2 << i); });
+            T[key(pos)] = v;
+        }
+        if (Array.isArray(md.steps)) md.steps.forEach(st => { if (st && st.position) { const k = key(st.position); T[k] = (T[k] || 0) | 1; } });
+        if (Array.isArray(md.objects)) md.objects.forEach(o => {
+            if (!o || !o.position) return;
+            const k = key(o.position), c = objCode(o.category), cur = mapMem.objs[k];
+            // keep the most obstructive code seen for a square: W > G > F > O
+            const rank = { W: 3, G: 2, F: 1, O: 0 };
+            if (!cur || rank[c] > rank[cur]) mapMem.objs[k] = c;
+        });
+        if (Array.isArray(md.users)) md.users.forEach(u => {
+            if (u && u.type === 'NPC' && u.playername && u.position) mapMem.npcs[u.playername] = { x: +u.position.x, y: +u.position.y, t: Date.now() };
+        });
+        saveMapMemSoon();
+    }
+    const isBlocked = (x, y, i) => ((mapMem.tiles[x + ',' + y] || 0) & (2 << i)) !== 0;
+    // A* over the recorded map. Walked squares cost 1, unknown 2.5, likely obstacles 8.
+    // Recorded walls (either side) cannot be crossed. Returns a list of squares or null.
+    function findPath(from, to) {
+        if (!from || !to || dist(from, to) > 150) return null;
+        const minX = Math.min(from.x, to.x) - 25, maxX = Math.max(from.x, to.x) + 25;
+        const minY = Math.min(from.y, to.y) - 25, maxY = Math.max(from.y, to.y) + 25;
+        const k = (x, y) => x + ',' + y;
+        const open = [[dist(from, to), 0, from.x, from.y]];
+        const g = { [k(from.x, from.y)]: 0 }, came = {};
+        let n = 0;
+        while (open.length && n++ < 25000) {
+            let bi = 0;
+            for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+            const [, gc, x, y] = open.splice(bi, 1)[0];
+            if (x === to.x && y === to.y) {
+                const path = [{ x, y }];
+                let c = k(x, y);
+                while (came[c]) { const [px, py] = came[c]; path.unshift({ x: px, y: py }); c = k(px, py); }
+                return path;
+            }
+            if (gc > g[k(x, y)]) continue;
+            for (let i = 0; i < 8; i++) {
+                const [, dx, dy] = BLOCK_DIRS[i];
+                const nx = x + dx, ny = y + dy;
+                if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
+                if (isBlocked(x, y, i) || isBlocked(nx, ny, (i + 4) % 8)) continue;
+                const tv = mapMem.tiles[k(nx, ny)] || 0, ob = mapMem.objs[k(nx, ny)];
+                const cost = (tv & 1) ? 1 : ob === 'W' ? 8 : 2.5;
+                const ng = gc + cost, nk = k(nx, ny);
+                if (g[nk] === undefined || ng < g[nk]) {
+                    g[nk] = ng; came[nk] = [x, y];
+                    open.push([ng + Math.max(Math.abs(to.x - nx), Math.abs(to.y - ny)), ng, nx, ny]);
+                }
+            }
+        }
+        return null;
+    }
+    function drawMiniMap(canvas, target, path) {
+        if (!canvas || !pos) return;
+        const R = 15, S = 6, N = R * 2 + 1;
+        canvas.width = canvas.height = N * S;
+        const ctx = canvas.getContext && canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, N * S, N * S);
+        const sx = x => (x - pos.x + R) * S, sy = y => (pos.y - y + R) * S; // north up
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+            const x = pos.x + dx, y = pos.y + dy, k = x + ',' + y;
+            const tv = mapMem.tiles[k] || 0, ob = mapMem.objs[k];
+            let col = null;
+            if (tv & 1) col = '#5d6d7e';
+            else if (ob === 'W') col = '#6e2c26';
+            else if (ob === 'G') col = '#1f618d';
+            else if (ob === 'F') col = '#22303c';
+            else if (ob === 'O') col = '#1b2631';
+            if (col) { ctx.fillStyle = col; ctx.fillRect(sx(x), sy(y), S, S); }
+            if (tv > 1) { // recorded walls
+                ctx.strokeStyle = '#e74c3c'; ctx.lineWidth = 1.5;
+                BLOCK_DIRS.forEach(([, ddx, ddy], i) => {
+                    if (!(tv & (2 << i))) return;
+                    const cx = sx(x) + S / 2, cy = sy(y) + S / 2;
+                    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + ddx * S / 2, cy - ddy * S / 2); ctx.stroke();
+                });
+            }
+        }
+        if (path && path.length > 1) {
+            ctx.fillStyle = '#48c9b0';
+            path.forEach(p => { if (Math.abs(p.x - pos.x) <= R && Math.abs(p.y - pos.y) <= R) ctx.fillRect(sx(p.x) + 2, sy(p.y) + 2, 2, 2); });
+        }
+        const dot = (x, y, col, r) => {
+            if (Math.abs(x - pos.x) > R || Math.abs(y - pos.y) > R) return;
+            ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(x) + S / 2, sy(y) + S / 2, r, 0, Math.PI * 2); ctx.fill();
+        };
+        allTracked().forEach(i => dot(i.x, i.y, i.type === 'chest' || i.type === 'combo' ? '#f39c12' : i.type === 'key' ? '#f7dc6f' : '#f4d03f', 2.2));
+        Object.entries(mapMem.npcs).forEach(([n, p]) => {
+            if (Math.abs(p.x - pos.x) > R || Math.abs(p.y - pos.y) > R) return;
+            dot(p.x, p.y, '#af7ac5', 2.5);
+            ctx.fillStyle = '#d7bde2'; ctx.font = '8px sans-serif'; ctx.fillText(n, sx(p.x) + S, sy(p.y));
+        });
+        if (target) dot(target.x, target.y, '#2ecc71', 3);
+        dot(pos.x, pos.y, '#ffffff', 3);
+        ctx.strokeStyle = '#34495e'; ctx.strokeRect(0.5, 0.5, N * S - 1, N * S - 1);
+        ctx.fillStyle = '#85929e'; ctx.font = '9px sans-serif'; ctx.fillText('N ↑', N * S - 22, 10);
+    }
+
     // ---------- Planning ----------
     function goal() {
         if (state.mode === 'route') {
             const s = QUEST[state.step];
-            return s && s.x !== undefined ? { name: `Quest step ${state.step + 1}${s.approx ? ' (goblin area, rough direction)' : ''}`, x: s.x, y: s.y } : null;
+            if (s && s.npc && mapMem.npcs[s.npc]) {
+                const n = mapMem.npcs[s.npc];
+                return { name: `${s.npc} (live position)`, x: n.x, y: n.y };
+            }
+            return s && s.x !== undefined ? { name: `Quest step ${state.step + 1}${s.npc ? ' (' + s.npc + ', guide position)' : ''}`, x: s.x, y: s.y } : null;
         }
         if (state.mode === 'custom') return state.custom;
         return null;
@@ -396,6 +536,9 @@
 #ctnav .keys{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
 #ctnav .kb{background:#34495e;color:#fff;border:none;border-radius:3px;width:18px;height:18px;line-height:16px;padding:0;cursor:pointer}
 #ctnav .locked{color:#f1948a;margin-top:4px}
+#ctnav canvas{display:block;margin:6px auto 0;border-radius:4px;image-rendering:pixelated}
+#ctnav .mapbar{display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:11px}
+#ctnav textarea{width:100%;height:60px;background:#17202a;color:#d5d8dc;border:1px solid #34495e;border-radius:4px;font-size:10px}
 #ctnav.collapsed .bd{display:none}
 `);
 
@@ -430,6 +573,16 @@
     <button class="btn" data-a="setcustom">Set</button>
   </div>
   <div id="ctnav-out"></div>
+  <div id="ctnav-mapwrap">
+    <canvas id="ctnav-map"></canvas>
+    <div class="mapbar"><span id="ctnav-mapstat" class="muted"></span>
+      <span><button class="kb" style="width:auto;padding:0 4px" data-a="mapexport" title="Copy this map to the clipboard">Export</button>
+      <button class="kb" style="width:auto;padding:0 4px" data-a="mapimport" title="Merge a map someone exported">Import</button></span></div>
+    <div id="ctnav-importbox" style="display:none;margin-top:4px">
+      <textarea id="ctnav-importtext" placeholder="Paste an exported map here"></textarea>
+      <button class="btn" data-a="mapimportgo">Merge map</button>
+    </div>
+  </div>
   <details>
     <summary>Settings</summary>
     <div style="margin-top:4px">
@@ -443,6 +596,7 @@
       <label><input type="checkbox" id="ctnav-rem"> Remember items out of view (10 min)</label><br>
       <label><input type="checkbox" id="ctnav-auto"> Auto-save locked chests</label><br>
       <label><input type="checkbox" id="ctnav-autostep"> Move quest steps on automatically</label><br>
+      <label><input type="checkbox" id="ctnav-showmap"> Show mini-map</label><br>
       <label><input type="checkbox" id="ctnav-fy"> Flip N/S</label>
       <label><input type="checkbox" id="ctnav-fx"> Flip E/W</label>
       <label><input type="checkbox" id="ctnav-dbg"> Debug</label>
@@ -460,6 +614,7 @@
         $('ctnav-rem').checked = state.remember;
         $('ctnav-auto').checked = state.autoSave;
         $('ctnav-autostep').checked = state.autoStep;
+        $('ctnav-showmap').checked = state.showMap;
         $('ctnav-fy').checked = state.flipY;
         $('ctnav-fx').checked = state.flipX;
         $('ctnav-dbg').checked = state.debug;
@@ -471,6 +626,7 @@
         bind('ctnav-pickup', t => { state.pickup = t.checked; });
         bind('ctnav-detour', t => { const n = parseInt(t.value, 10); state.maxDetour = Number.isFinite(n) ? Math.max(0, n) : 6; });
         bind('ctnav-rem', t => { state.remember = t.checked; });
+        bind('ctnav-showmap', t => { state.showMap = t.checked; });
         bind('ctnav-autostep', t => { state.autoStep = t.checked; checkAutoStep(); });
         bind('ctnav-auto', t => { state.autoSave = t.checked; if (t.checked) lockedChests().forEach(saveChest); });
         bind('ctnav-fy', t => { state.flipY = t.checked; });
@@ -492,6 +648,25 @@
                 state.keys[m] = Math.max(0, (state.keys[m] || 0) + (act === 'kplus' ? 1 : -1));
                 state.keySource = 'counted';
             }
+            if (act === 'mapexport') {
+                GM_setClipboard(JSON.stringify({ ctnavMap: 1, map: mapId, name: mapName, tiles: mapMem.tiles, objs: mapMem.objs, npcs: mapMem.npcs }));
+                a.textContent = '✅ Copied'; setTimeout(() => { a.textContent = 'Export'; }, 2500);
+                return;
+            }
+            if (act === 'mapimport') { const b = $('ctnav-importbox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; return; }
+            if (act === 'mapimportgo') {
+                try {
+                    const d = JSON.parse($('ctnav-importtext').value);
+                    if (!d || !d.ctnavMap || !d.tiles) throw new Error('not a CT Navigator map');
+                    if (d.map && d.map !== mapId && !confirmDifferentMap(d)) return;
+                    for (const [k, v] of Object.entries(d.tiles)) mapMem.tiles[k] = (mapMem.tiles[k] || 0) | v;
+                    for (const [k, v] of Object.entries(d.objs || {})) if (!mapMem.objs[k]) mapMem.objs[k] = v;
+                    for (const [n, v] of Object.entries(d.npcs || {})) if (!mapMem.npcs[n] || mapMem.npcs[n].t < v.t) mapMem.npcs[n] = v;
+                    saveMapMemSoon();
+                    $('ctnav-importtext').value = ''; $('ctnav-importbox').style.display = 'none';
+                } catch (err) { $('ctnav-importtext').value = 'Could not read that: ' + err.message; }
+                render(); return;
+            }
             if (act === 'copydata') {
                 const has = lastData.initMap || lastData.move;
                 GM_setClipboard(JSON.stringify({ version: GM_info.script.version, page: location.href, data: lastData }, null, 1));
@@ -511,6 +686,14 @@
             save(); render();
         });
         render();
+    }
+
+    function confirmDifferentMap(d) {
+        const box = root.querySelector('#ctnav-importtext');
+        if (box.dataset.warned === d.map) { box.dataset.warned = ''; return true; }
+        box.dataset.warned = d.map;
+        box.value = `That map is "${d.name || d.map}", but you are on "${mapName || mapId}". Press Merge map again to merge anyway.\n` + JSON.stringify(d);
+        return false;
     }
 
     // ---------- Moveable panel ----------
@@ -651,6 +834,16 @@
             <div class="cell"><div class="lbl">${detour ? 'Pickup' : 'Target'}</div>${tgtCell}</div>
         </div>`;
 
+        // Route along the recorded map
+        const path = tgt && tv && tv.steps > 1 ? findPath(pos, { x: tgt.x, y: tgt.y }) : null;
+        if (path && path.length > 1) {
+            const walked = path.filter(p => (mapMem.tiles[key(p)] || 0) & 1).length;
+            const nh = headingOf(pos, path[1]);
+            html += `<div class="heading">Map route: next step <span class="harrow" style="transform:rotate(${nh.deg}deg)">↑</span> <b>${nh.comp}</b>` +
+                ` · ${path.length - 1} steps, ${Math.round(100 * walked / path.length)}% on squares you have walked` +
+                `<br><span class="muted">Avoids walls you have met. Unknown ground is guessed, so it gets better each time you walk an area.</span></div>`;
+        }
+
         if (guideDir) {
             html += `<div class="heading">Guide says go <span class="harrow" style="transform:rotate(${dirDeg(guideDir)}deg)">↑</span> <b>${guideDir}</b>` +
                 (heading ? ' · ' + courseCheck(dirDeg(guideDir)) : '') + '<br><span class="muted">No coordinates for this leg: follow the guide, press Next when done.</span></div>';
@@ -680,6 +873,12 @@
                 .map(o => `<li>${o.i.name}: ${vec(o.i).comp} ${o.d} (${o.i.x}, ${o.i.y})</li>`).join('')}</ul>`;
         }
         out.innerHTML = html;
+        $('ctnav-mapwrap').style.display = state.showMap ? 'block' : 'none';
+        if (state.showMap) {
+            drawMiniMap($('ctnav-map'), tgt, path);
+            const nT = Object.keys(mapMem.tiles).length;
+            $('ctnav-mapstat').textContent = `${nT} squares walked on this map`;
+        }
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
