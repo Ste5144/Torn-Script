@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.3.1
+// @version      1.3.2
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -56,7 +56,7 @@
     const DEFAULTS = {
         mode: 'route', step: 0, custom: null, pickup: true, maxDetour: 6, remember: true, viewR: 6,
         types: { gift: true, key: true, chest: true, combo: true },
-        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false,
+        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false, panelPos: null,
         flipX: false, flipY: false, collapsed: false, debug: false
     };
     const saved = GM_getValue(STORE, {});
@@ -327,7 +327,7 @@
     GM_addStyle(`
 #ctnav{position:fixed;right:16px;bottom:16px;width:270px;z-index:999998;background:rgba(23,32,42,.92);color:#d5d8dc;
  border:2px solid #2e4053;border-radius:8px;font:12px/1.4 'Segoe UI',Arial,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.6)}
-#ctnav .hd{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#1b2631;border-radius:6px 6px 0 0;font-weight:bold;color:#5dade2}
+#ctnav .hd{cursor:move;user-select:none;touch-action:none;display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#1b2631;border-radius:6px 6px 0 0;font-weight:bold;color:#5dade2}
 #ctnav .hd button{background:none;border:none;color:#d5d8dc;cursor:pointer;font-size:14px}
 #ctnav .bd{padding:8px;max-height:70vh;overflow-y:auto}
 #ctnav select,#ctnav input[type=number]{background:#17202a;color:#d5d8dc;border:1px solid #34495e;border-radius:4px;padding:2px 4px}
@@ -356,7 +356,7 @@
         root.id = 'ctnav';
         if (state.collapsed) root.classList.add('collapsed');
         root.innerHTML = `
-<div class="hd"><span>🧭 CT Navigator</span><span><button data-a="copydata" title="Copy map data to send to Claude">📋 Copy data</button><button data-a="toggle" title="Minimise">▁</button></span></div>
+<div class="hd" title="Drag to move · double-click to reset"><span>🧭 CT Navigator</span><span><button data-a="copydata" title="Copy map data to send to Claude">📋 Copy data</button><button data-a="toggle" title="Minimise">▁</button></span></div>
 <div class="bd">
   <div id="ctnav-pos" class="muted">Position unknown, move one step.</div>
   <div class="keys" id="ctnav-keys"></div>
@@ -399,6 +399,8 @@
   </details>
 </div>`;
         document.body.appendChild(root);
+        applyPanelPos();
+        makeDraggable();
 
         const $ = id => root.querySelector('#' + id);
         $('ctnav-mode').value = state.mode;
@@ -456,6 +458,55 @@
             save(); render();
         });
         render();
+    }
+
+    // ---------- Moveable panel ----------
+    function clampPos(left, top) {
+        const w = root.offsetWidth, h = root.querySelector('.hd').offsetHeight;
+        return {
+            left: Math.min(Math.max(0, left), window.innerWidth - w),
+            top: Math.min(Math.max(0, top), window.innerHeight - h)
+        };
+    }
+    function applyPanelPos() {
+        if (!state.panelPos) { Object.assign(root.style, { left: '', top: '', right: '16px', bottom: '16px' }); return; }
+        const p = clampPos(state.panelPos.left, state.panelPos.top);
+        Object.assign(root.style, { left: p.left + 'px', top: p.top + 'px', right: 'auto', bottom: 'auto' });
+    }
+    function makeDraggable() {
+        const hd = root.querySelector('.hd');
+        let drag = null;
+        const pt = e => (e.touches && e.touches[0]) || e;
+        const start = e => {
+            if (e.target.closest('button')) return;
+            const r = root.getBoundingClientRect(), p = pt(e);
+            drag = { dx: p.clientX - r.left, dy: p.clientY - r.top };
+            e.preventDefault();
+        };
+        const move = e => {
+            if (!drag) return;
+            const p = pt(e);
+            const c = clampPos(p.clientX - drag.dx, p.clientY - drag.dy);
+            Object.assign(root.style, { left: c.left + 'px', top: c.top + 'px', right: 'auto', bottom: 'auto' });
+            e.preventDefault();
+        };
+        const end = () => {
+            if (!drag) return;
+            drag = null;
+            state.panelPos = { left: parseInt(root.style.left, 10), top: parseInt(root.style.top, 10) };
+            save();
+        };
+        hd.addEventListener('mousedown', start);
+        hd.addEventListener('touchstart', start, { passive: false });
+        window.addEventListener('mousemove', move);
+        window.addEventListener('touchmove', move, { passive: false });
+        window.addEventListener('mouseup', end);
+        window.addEventListener('touchend', end);
+        hd.addEventListener('dblclick', e => {
+            if (e.target.closest('button')) return;
+            state.panelPos = null; save(); applyPanelPos();
+        });
+        window.addEventListener('resize', () => { if (state.panelPos) applyPanelPos(); });
     }
 
     function targetBlock(t, cls, sub) {

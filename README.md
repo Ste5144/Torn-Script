@@ -344,6 +344,7 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 - **Keys:** a bronze, silver or gold chest is only targeted when you hold a key of the same metal. Chests you cannot open yet are listed as **Locked** and remembered for 30 minutes. Keys that match a locked chest get top priority, and once you hold one the arrow takes you back to the chest. Combination chests need no key. Key counts come from the inventory in Torn's map data when it is there ("from game"); otherwise the script counts them ("counted": +1 when you step onto a key, −1 when a chest next to you opens), with +/− buttons to correct.
 - **Saved chests:** press **📌 Save** on a locked chest, or tick **Auto-save locked chests** in Settings, to keep it until you open it or press ✖, even after a reload. The saved list shows distance and whether you now hold the key (green ✅). Saved chests belong to the map you saw them on, and are dropped if you come back within view and Torn no longer shows them.
 - **Remember items:** Torn only sends items near you. Items that scroll out of view are kept for 10 minutes and dropped when you come back and they are gone. Memory clears when you change map.
+- **Moving the panel:** drag the title bar to put it anywhere; it stays there after a reload. Double-click the title bar to send it back to the bottom-right corner.
 - **Settings:** item types to collect, maximum extra steps, Flip N/S and Flip E/W (if the arrow points the wrong way), and Debug (logs the map response to the console).
 - **Limits:** direction is a straight line, so it does not know about walls, rivers or ice cracks. If the panel keeps saying "Position unknown" after a move, turn on Debug, move one step and check the "[CT Nav] response" console entry for where Torn puts your position.
 
@@ -351,6 +352,7 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.3.2 | 20 Dec 2026 | Panel can be dragged by its title bar (mouse or touch); position saved; double-click the title to reset to the bottom-right corner. |
 | 1.3.1 | 20 Dec 2026 | 📋 Copy data button (copies the latest map data to send for fixes); reads position from userData. |
 | 1.3.0 | 20 Dec 2026 | Saved chests: 📌 Save button and auto-save option, kept across reloads per map until opened or removed, with key status and distance. |
 | 1.2.0 | 20 Dec 2026 | Key-aware: chests only targeted with a matching key, Locked list, priority for keys that open a seen chest, key counts from inventory or counted, +/− correction. |
