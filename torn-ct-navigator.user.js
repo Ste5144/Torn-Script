@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.4.0
+// @version      1.5.0
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -85,8 +85,11 @@
     // ---------- Snowglobe quest (CT 2026), summarised from the community forum guide ----------
     const QUEST = [
         { t: 'Go to the crystal cave entrance and walk in. This step ticks itself off when you are inside.', x: 78, y: 59, done: 'enterCave' },
-        { t: 'Inside the cave, head to the far south-east and walk straight through the room full of penguins.', x: 120, y: -133, approx: true },
-        { t: 'Go north-east through the Pingu room, north through the zombie halls, north through the smeltery, then loop west and enter the cave at the end of the path.', x: 120, y: -133, approx: true },
+        { t: 'Inside the cave, head to the far south-east corner.', dir: 'SE' },
+        { t: 'Walk into the room full of penguins (ignore them) and go north-east through the Pingu room.', dir: 'NE' },
+        { t: 'Head north through the zombie halls.', dir: 'N' },
+        { t: 'Head north through the smeltery.', dir: 'N' },
+        { t: 'Loop round to the west and enter the cave at the end of the path.', dir: 'W' },
         { t: 'Talk to the large central goblin to start the puzzle. Use the minecart to unlock fast travel. Carts: north of fast travel = platinum, gold, silver, coal. South = crystal, iron, gold (upper) / tin (lower), coal. One item at a time; red bins discard.' },
         { t: 'Ti wants IRON.', x: 131, y: -132 },
         { t: 'Do wants TIN.', x: 106, y: -129 },
@@ -131,7 +134,10 @@
             mapName = (mm && mm.name) || '';
         }
         const p = extractPos(data) || domPos();
-        if (p) pos = p;
+        if (p) {
+            if (pos && (p.x !== pos.x || p.y !== pos.y) && dist(p, pos) <= 3) heading = headingOf(pos, p);
+            pos = p;
+        }
         const list = data && data.mapData && data.mapData.items;
         if (Array.isArray(list)) items = list.map(classify).filter(Boolean);
         const inv = data && data.mapData && data.mapData.inventory;
@@ -148,6 +154,24 @@
     // Moves the quest on by itself for travel steps. The crystal cave is the part of the
     // official map below y = 0 (the goblins are at y -124 to -142).
     let stepNote = '';
+    let heading = null; // direction of your last move
+    const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const dirDeg = d => DIRS.indexOf(d) * 45;
+    function headingOf(a, b) {
+        let dx = b.x - a.x, dy = b.y - a.y;
+        if (state.flipX) dx = -dx;
+        if (state.flipY) dy = -dy;
+        const deg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+        return { deg, comp: DIRS[Math.round(deg / 45) % 8] };
+    }
+    const angleGap = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+    function courseCheck(wantDeg) {
+        if (!heading) return '';
+        const gap = angleGap(heading.deg, wantDeg);
+        return gap <= 22.5 ? '<span style="color:#53d187">✅ on course</span>'
+            : gap <= 67.5 ? '<span style="color:#f5b041">↻ slightly off</span>'
+            : '<span style="color:#f1948a">✖ wrong way</span>';
+    }
     function checkAutoStep() {
         if (state.mode !== 'route' || !state.autoStep || !pos) return;
         const s = QUEST[state.step];
@@ -353,6 +377,9 @@
 #ctnav .btn{background:#2980b9;color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;margin:2px}
 #ctnav .arrow{font-size:42px;line-height:1;display:inline-block;transition:transform .2s;color:#53d187}
 #ctnav .arrow.detour{color:#f5b041}
+#ctnav .arrow.guide{color:#5dade2}
+#ctnav .harrow{display:inline-block;font-size:18px;line-height:1;color:#d5d8dc;transition:transform .2s}
+#ctnav .heading{margin-top:6px;padding:4px 6px;background:rgba(0,0,0,.2);border-radius:6px}
 #ctnav .tgt{display:flex;align-items:center;gap:10px;margin:8px 0;padding:6px;background:rgba(0,0,0,.25);border-radius:6px}
 #ctnav .big{font-size:18px;font-weight:bold;color:#fff}
 #ctnav .muted{color:#85929e}
@@ -592,9 +619,21 @@
         const out = $('ctnav-out');
         if (!pos) { out.innerHTML = ''; return; }
         const { t, g, detour } = plan();
+        const stepNow = state.mode === 'route' ? QUEST[state.step] : null;
+        const guideDir = stepNow && stepNow.dir && stepNow.x === undefined ? stepNow.dir : null;
+        const want = guideDir ? dirDeg(guideDir) : (t ? vec(t).deg : null);
+        const headingHtml = heading
+            ? `<div class="heading">You're heading <span class="harrow" style="transform:rotate(${heading.deg}deg)">↑</span> <b>${heading.comp}</b>` +
+              (want !== null && !(t && !detour && vec(t).steps === 0) ? ' · ' + courseCheck(detour ? vec(detour).deg : want) : '') + '</div>'
+            : '<div class="heading muted">Take a step to show which way you are heading.</div>';
+        const guideBlock = guideDir
+            ? `<div class="tgt"><span class="arrow guide" style="transform:rotate(${dirDeg(guideDir)}deg)">↑</span>
+               <div><div class="big">Go ${guideDir}</div><div class="muted">Direction from the guide (no coordinates for this leg). Press Next when done.</div></div></div>`
+            : '';
 
+        if (!t && guideBlock) { out.innerHTML = guideBlock + headingHtml; return; }
         if (!t) {
-            out.innerHTML = `<div class="muted" style="margin-top:8px">${
+            out.innerHTML = headingHtml + `<div class="muted" style="margin-top:8px">${
                 state.mode === 'route' ? 'No coordinates for this step and nothing to pick up close by. Follow the text, then press Next.' :
                 state.mode === 'custom' ? 'Enter coordinates and press Set.' : 'Nothing enabled in view. Keep moving.'}</div>`;
             return;
@@ -612,6 +651,7 @@
             html += `<div style="color:#f5b041;margin-top:6px">Pickup first (+${detour.extra} extra step${detour.extra === 1 ? '' : 's'}):</div>`;
             html += targetBlock(detour, 'detour');
             if (g) html += `<div class="muted">Then: ${g.name} at ${g.x}, ${g.y} (${dist(pos, g)} steps from here)</div>`;
+            else if (guideDir) html += `<div class="muted">Then: carry on ${guideDir} as the guide says.</div>`;
         } else {
             html += targetBlock(t, '');
         }
@@ -620,6 +660,7 @@
             html += `<div style="color:#53d187">At this step's location. Do the action, then press Next.</div>`;
         }
 
+        html += headingHtml;
         const others = pool().filter(i => !(t && key(i) === key(t)))
             .map(i => ({ i, d: dist(pos, i) })).sort((a, b) => a.d - b.d).slice(0, 4);
         if (others.length) {
