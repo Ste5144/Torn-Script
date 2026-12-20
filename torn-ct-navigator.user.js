@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.5.0
+// @version      1.5.1
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -378,6 +378,11 @@
 #ctnav .arrow{font-size:42px;line-height:1;display:inline-block;transition:transform .2s;color:#53d187}
 #ctnav .arrow.detour{color:#f5b041}
 #ctnav .arrow.guide{color:#5dade2}
+#ctnav .arrow.walk{color:#d5d8dc}
+#ctnav .dual{display:flex;gap:6px;margin:8px 0}
+#ctnav .dual .cell{flex:1;text-align:center;background:rgba(0,0,0,.25);border-radius:6px;padding:6px 4px}
+#ctnav .dual .lbl{font-size:11px;color:#85929e;text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
+#ctnav .dual .big{font-size:16px}
 #ctnav .harrow{display:inline-block;font-size:18px;line-height:1;color:#d5d8dc;transition:transform .2s}
 #ctnav .heading{margin-top:6px;padding:4px 6px;background:rgba(0,0,0,.2);border-radius:6px}
 #ctnav .tgt{display:flex;align-items:center;gap:10px;margin:8px 0;padding:6px;background:rgba(0,0,0,.25);border-radius:6px}
@@ -621,47 +626,54 @@
         const { t, g, detour } = plan();
         const stepNow = state.mode === 'route' ? QUEST[state.step] : null;
         const guideDir = stepNow && stepNow.dir && stepNow.x === undefined ? stepNow.dir : null;
-        const want = guideDir ? dirDeg(guideDir) : (t ? vec(t).deg : null);
-        const headingHtml = heading
-            ? `<div class="heading">You're heading <span class="harrow" style="transform:rotate(${heading.deg}deg)">↑</span> <b>${heading.comp}</b>` +
-              (want !== null && !(t && !detour && vec(t).steps === 0) ? ' · ' + courseCheck(detour ? vec(detour).deg : want) : '') + '</div>'
-            : '<div class="heading muted">Take a step to show which way you are heading.</div>';
-        const guideBlock = guideDir
-            ? `<div class="tgt"><span class="arrow guide" style="transform:rotate(${dirDeg(guideDir)}deg)">↑</span>
-               <div><div class="big">Go ${guideDir}</div><div class="muted">Direction from the guide (no coordinates for this leg). Press Next when done.</div></div></div>`
-            : '';
 
-        if (!t && guideBlock) { out.innerHTML = guideBlock + headingHtml; return; }
-        if (!t) {
-            out.innerHTML = headingHtml + `<div class="muted" style="margin-top:8px">${
-                state.mode === 'route' ? 'No coordinates for this step and nothing to pick up close by. Follow the text, then press Next.' :
-                state.mode === 'custom' ? 'Enter coordinates and press Set.' : 'Nothing enabled in view. Keep moving.'}</div>`;
-            return;
+        // What the right-hand arrow points at
+        let tgt = detour || t, ahead = false;
+        if (!tgt && state.mode === 'route') {
+            for (let i = state.step + 1; i < QUEST.length; i++) {
+                if (QUEST[i].x !== undefined) { tgt = { name: `Next quest point (step ${i + 1})`, x: QUEST[i].x, y: QUEST[i].y }; ahead = true; break; }
+            }
+        }
+        const tv = tgt ? vec(tgt) : null;
+
+        const walkCell = heading
+            ? `<span class="arrow walk" style="transform:rotate(${heading.deg}deg)">↑</span><div class="big">${heading.comp}</div><div class="muted">last step</div>`
+            : `<span class="arrow walk" style="opacity:.3">↑</span><div class="big">–</div><div class="muted">take a step</div>`;
+        const tgtCell = tv
+            ? `<span class="arrow ${detour ? 'detour' : ahead ? 'guide' : ''}" style="transform:rotate(${tv.deg}deg)">${tv.steps === 0 ? '●' : '↑'}</span>
+               <div class="big">${tv.comp}${tv.steps ? ' · ' + tv.steps : ''}</div>
+               <div class="muted">${tgt.name}<br>${tgt.x}, ${tgt.y}</div>`
+            : `<span class="arrow" style="opacity:.3">↑</span><div class="big">–</div><div class="muted">${
+                state.mode === 'custom' ? 'enter coordinates' : 'nothing in view'}</div>`;
+
+        let html = `<div class="dual">
+            <div class="cell"><div class="lbl">You're walking</div>${walkCell}</div>
+            <div class="cell"><div class="lbl">${detour ? 'Pickup' : 'Target'}</div>${tgtCell}</div>
+        </div>`;
+
+        if (guideDir) {
+            html += `<div class="heading">Guide says go <span class="harrow" style="transform:rotate(${dirDeg(guideDir)}deg)">↑</span> <b>${guideDir}</b>` +
+                (heading ? ' · ' + courseCheck(dirDeg(guideDir)) : '') + '<br><span class="muted">No coordinates for this leg: follow the guide, press Next when done.</span></div>';
+        } else if (tv && tv.steps > 0 && heading) {
+            html += `<div class="heading">Walking vs target: ${courseCheck(tv.deg)}</div>`;
         }
 
-        let html = '';
         const needed = neededMetals();
-        if (t && t.type === 'key' && needed.has(metalOf(t))) {
-            html += `<div style="color:#f1948a;margin-top:6px">This key opens a locked ${metalOf(t)} chest you have seen.</div>`;
+        if (tgt && tgt.type === 'key' && needed.has(metalOf(tgt))) {
+            html += `<div style="color:#f1948a;margin-top:6px">This key opens a locked ${metalOf(tgt)} chest you have seen.</div>`;
         }
-        if (t && t.type === 'chest') {
-            html += `<div style="color:#53d187;margin-top:6px">You have a ${metalOf(t)} key for this chest.</div>`;
+        if (tgt && tgt.type === 'chest') {
+            html += `<div style="color:#53d187;margin-top:6px">You have a ${metalOf(tgt)} key for this chest.</div>`;
         }
         if (detour) {
-            html += `<div style="color:#f5b041;margin-top:6px">Pickup first (+${detour.extra} extra step${detour.extra === 1 ? '' : 's'}):</div>`;
-            html += targetBlock(detour, 'detour');
+            html += `<div style="color:#f5b041;margin-top:6px">Pickup first: +${detour.extra} extra step${detour.extra === 1 ? '' : 's'}.</div>`;
             if (g) html += `<div class="muted">Then: ${g.name} at ${g.x}, ${g.y} (${dist(pos, g)} steps from here)</div>`;
-            else if (guideDir) html += `<div class="muted">Then: carry on ${guideDir} as the guide says.</div>`;
-        } else {
-            html += targetBlock(t, '');
         }
-
         if (state.mode === 'route' && g && dist(pos, g) <= 1 && !detour) {
             html += `<div style="color:#53d187">At this step's location. Do the action, then press Next.</div>`;
         }
 
-        html += headingHtml;
-        const others = pool().filter(i => !(t && key(i) === key(t)))
+        const others = pool().filter(i => !(tgt && key(i) === key(tgt)))
             .map(i => ({ i, d: dist(pos, i) })).sort((a, b) => a.d - b.d).slice(0, 4);
         if (others.length) {
             html += `<div class="muted" style="margin-top:4px">Also tracked:</div><ul>${others
