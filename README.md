@@ -341,6 +341,7 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 - **Pickups on the way:** in Route and Custom modes, a gift, key or chest is added as a detour if it costs no more than your limit in extra steps (default 6). Extra = (you to item) + (item to goal) − (you to goal). Chests and keys win ties over gifts. An orange arrow marks a detour; green is the goal.
 - **Collect:** free roam, best value per step (gold chest > silver and combination chests > bronze chests and keys > gifts).
 - **Nearest:** the closest enabled item.
+- **Keys:** a bronze, silver or gold chest is only targeted when you hold a key of the same metal. Chests you cannot open yet are listed as **Locked** and remembered for 30 minutes. Keys that match a locked chest get top priority, and once you hold one the arrow takes you back to the chest. Combination chests need no key. Key counts come from the inventory in Torn's map data when it is there ("from game"); otherwise the script counts them ("counted": +1 when you step onto a key, −1 when a chest next to you opens), with +/− buttons to correct.
 - **Remember items:** Torn only sends items near you. Items that scroll out of view are kept for 10 minutes and dropped when you come back and they are gone. Memory clears when you change map.
 - **Settings:** item types to collect, maximum extra steps, Flip N/S and Flip E/W (if the arrow points the wrong way), and Debug (logs the map response to the console).
 - **Limits:** direction is a straight line, so it does not know about walls, rivers or ice cracks. If the panel keeps saying "Position unknown" after a move, turn on Debug, move one step and check the "[CT Nav] response" console entry for where Torn puts your position.
@@ -349,5 +350,6 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.2.0 | 20 Dec 2026 | Key-aware: chests only targeted with a matching key, Locked list, priority for keys that open a seen chest, key counts from inventory or counted, +/− correction. |
 | 1.1.0 | 20 Dec 2026 | Route mode with pickups on the way (max extra steps setting), Collect mode by value, item memory for items out of view, type filters. |
 | 1.0.0 | 20 Dec 2026 | First version: arrow and step count to the nearest item, Snowglobe quest steps, custom coordinates. |

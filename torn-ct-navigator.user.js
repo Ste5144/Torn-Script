@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.1.0
-// @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Collect mode picks the best-value item nearby. Takes no game actions.
+// @version      1.2.0
+// @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
 // @grant        GM_getValue
@@ -26,6 +26,15 @@
  *  - Collect: free roam; picks the best item by value per step (chests and keys rank above gifts).
  *  - Nearest: simply the closest enabled item.
  *
+ * Keys
+ *  - A bronze, silver or gold chest is only targeted when you hold a key of the same metal.
+ *    Chests you cannot open yet are remembered (30 min) and listed as "Locked".
+ *  - Keys whose metal matches a locked chest get top priority. Once you hold one, the
+ *    navigator routes you back to the chest. Combination chests need no key.
+ *  - Key counts come from the inventory in Torn's map data when it is there ("from game").
+ *    Otherwise they are counted by the script ("counted"): +1 when you step onto a key,
+ *    -1 when a chest next to you opens. Use the +/- buttons to correct them.
+ *
  * Limits
  *  - Straight-line only. It does not know about walls, rivers or ice cracks.
  *  - Torn only sends items near you. "Remember items" keeps ones that scroll out of view
@@ -43,10 +52,14 @@
     const DEFAULTS = {
         mode: 'route', step: 0, custom: null, pickup: true, maxDetour: 6, remember: true, viewR: 6,
         types: { gift: true, key: true, chest: true, combo: true },
+        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted',
         flipX: false, flipY: false, collapsed: false, debug: false
     };
     const saved = GM_getValue(STORE, {});
-    const state = Object.assign({}, DEFAULTS, saved, { types: Object.assign({}, DEFAULTS.types, saved.types || {}) });
+    const state = Object.assign({}, DEFAULTS, saved, {
+        types: Object.assign({}, DEFAULTS.types, saved.types || {}),
+        keys: Object.assign({}, DEFAULTS.keys, saved.keys || {})
+    });
     const save = () => GM_setValue(STORE, state);
 
     let pos = null;            // { x, y }
@@ -58,6 +71,9 @@
         'Gold chest': 5, 'Silver chest': 4, 'Combination chest': 4, 'Bronze chest': 3,
         'Golden key': 3, 'Silver key': 3, 'Bronze key': 3, 'Mystery gift': 2
     };
+    const METALS = ['bronze', 'silver', 'gold'];
+    const metalOf = i => /gold/i.test(i.name) ? 'gold' : /silver/i.test(i.name) ? 'silver' : /bronze/i.test(i.name) ? 'bronze' : null;
+    const canOpen = i => i.type !== 'chest' || (state.keys[metalOf(i)] || 0) > 0;
 
     // ---------- Snowglobe quest (CT 2026), summarised from the community forum guide ----------
     const QUEST = [
@@ -92,6 +108,8 @@
             if (url.includes('christmas_town.php') && (url.includes('q=move') || url.includes('q=initMap'))) {
                 const fresh = url.includes('q=initMap');
                 res.clone().json().then(d => onMapData(d, fresh)).catch(() => {});
+            } else if (url.includes('christmas_town.php') && url.includes('q=openChest')) {
+                res.clone().json().then(onChestOpened).catch(() => {});
             }
         } catch (e) { /* ignore */ }
         return res;
@@ -104,7 +122,50 @@
         if (p) pos = p;
         const list = data && data.mapData && data.mapData.items;
         if (Array.isArray(list)) items = list.map(classify).filter(Boolean);
+        const inv = data && data.mapData && data.mapData.inventory;
+        if (Array.isArray(inv)) {
+            if (state.debug) console.log('[CT Nav] inventory', inv);
+            const k = keysFromInventory(inv);
+            if (k) { state.keys = k; state.keySource = 'from game'; save(); }
+        }
         updateMemory(Array.isArray(list));
+        render();
+    }
+
+    // Looks for key entries in the CT inventory. Field names are not documented, so it checks
+    // the likely ones. Returns null if no key-like entries are found (counting stays manual).
+    function keysFromInventory(inv) {
+        const counts = { bronze: 0, silver: 0, gold: 0 };
+        let found = false;
+        for (const e of inv) {
+            if (!e || typeof e !== 'object') continue;
+            const text = [e.category, e.type, e.name, e.title, e.itemName, e.image && e.image.url, e.url]
+                .filter(v => typeof v === 'string').join(' ').toLowerCase();
+            if (!/key/.test(text) || /keycard/.test(text)) continue;
+            const m = /gold/.test(text) ? 'gold' : /silver/.test(text) ? 'silver' : /bronze/.test(text) ? 'bronze' : null;
+            if (!m) continue;
+            const q = +e.quantity || +e.amount || +e.qty || +e.count || 1;
+            counts[m] += q;
+            found = true;
+        }
+        return found ? counts : null;
+    }
+
+    function onChestOpened(data) {
+        if (state.debug) console.log('[CT Nav] openChest', data);
+        if (!data || data.status !== 'success' || !pos) return;
+        let chest = null;
+        for (const m of mem.values()) {
+            if (m.type === 'chest' && dist(m, pos) <= 1 && (!chest || dist(m, pos) < dist(chest, pos))) chest = m;
+        }
+        if (chest) {
+            mem.delete(key(chest));
+            if (state.keySource !== 'from game') {
+                const metal = metalOf(chest);
+                state.keys[metal] = Math.max(0, (state.keys[metal] || 0) - 1);
+                save();
+            }
+        }
         render();
     }
 
@@ -149,14 +210,32 @@
         for (const [k, m] of mem) {
             const missingInView = haveList && pos && dist(m, pos) <= state.viewR && !current.has(k);
             const steppedOn = pos && dist(m, pos) === 0;
-            if (missingInView || steppedOn || now - m.seen > 10 * 60 * 1000) mem.delete(k);
+            const ttl = (m.type === 'chest' || m.type === 'combo' ? 30 : 10) * 60 * 1000;
+            if (steppedOn && m.type === 'key' && state.keySource !== 'from game') {
+                const metal = metalOf(m);
+                state.keys[metal] = (state.keys[metal] || 0) + 1;
+                save();
+            }
+            // Chests stay until Torn stops sending them or they open (the key is used then, not on arrival)
+            const isChest = m.type === 'chest' || m.type === 'combo';
+            if (missingInView || (steppedOn && !isChest) || now - m.seen > ttl) mem.delete(k);
         }
         for (const i of items) mem.set(key(i), Object.assign({}, i, { seen: now }));
     }
 
-    function pool() {
+    function allTracked() {
         const src = state.remember ? [...mem.values()] : items;
         return src.filter(i => state.types[i.type] && !(pos && dist(i, pos) === 0));
+    }
+    // Targets: everything enabled except chests you cannot open yet
+    function pool() { return allTracked().filter(canOpen); }
+    function lockedChests() { return allTracked().filter(i => !canOpen(i)); }
+    function neededMetals() { return new Set(lockedChests().map(metalOf)); }
+    // Priority, with a boost for keys that unlock a chest you have seen
+    function pri(i, needed) {
+        let p = PRI[i.name] || 1;
+        if (i.type === 'key' && needed.has(metalOf(i))) p += 4;
+        return p;
     }
 
     // ---------- Planning ----------
@@ -173,6 +252,7 @@
         if (!pos) return {};
         const P = pool();
         const g = goal();
+        const needed = neededMetals();
 
         if (state.mode === 'route' || state.mode === 'custom') {
             if (!state.pickup || !P.length) return { t: g, g };
@@ -181,7 +261,7 @@
             for (const i of P) {
                 const extra = g ? dist(pos, i) + dist(i, g) - base : dist(pos, i);
                 if (extra > state.maxDetour) continue;
-                const cost = extra - PRI[i.name] * 0.5 + dist(pos, i) * 0.01;
+                const cost = extra - pri(i, needed) * 0.5 + dist(pos, i) * 0.01;
                 if (cost < bestCost) { bestCost = cost; best = Object.assign({}, i, { extra }); }
             }
             return { t: best || g, g, detour: best };
@@ -189,7 +269,7 @@
 
         if (!P.length) return {};
         if (state.mode === 'collect') {
-            const best = P.reduce((b, i) => (PRI[i.name] / (dist(pos, i) + 1) > PRI[b.name] / (dist(pos, b) + 1) ? i : b));
+            const best = P.reduce((b, i) => (pri(i, needed) / (dist(pos, i) + 1) > pri(b, needed) / (dist(pos, b) + 1) ? i : b));
             return { t: best };
         }
         return { t: P.reduce((b, i) => (dist(pos, i) < dist(pos, b) ? i : b)) }; // nearest
@@ -225,6 +305,9 @@
 #ctnav label{margin-right:8px;cursor:pointer;white-space:nowrap}
 #ctnav details{margin-top:6px}
 #ctnav summary{cursor:pointer;color:#5dade2}
+#ctnav .keys{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+#ctnav .kb{background:#34495e;color:#fff;border:none;border-radius:3px;width:18px;height:18px;line-height:16px;padding:0;cursor:pointer}
+#ctnav .locked{color:#f1948a;margin-top:4px}
 #ctnav.collapsed .bd{display:none}
 `);
 
@@ -238,6 +321,8 @@
 <div class="hd"><span>🧭 CT Navigator</span><button data-a="toggle" title="Minimise">▁</button></div>
 <div class="bd">
   <div id="ctnav-pos" class="muted">Position unknown, move one step.</div>
+  <div class="keys" id="ctnav-keys"></div>
+  <div id="ctnav-locked" class="locked"></div>
   <div style="margin-top:6px">Mode:
     <select id="ctnav-mode">
       <option value="route">Route: Snowglobe quest + pickups</option>
@@ -306,6 +391,11 @@
             if (act === 'toggle') { state.collapsed = !state.collapsed; root.classList.toggle('collapsed', state.collapsed); }
             if (act === 'prev') state.step = Math.max(0, state.step - 1);
             if (act === 'next') state.step = Math.min(QUEST.length - 1, state.step + 1);
+            if (act === 'kplus' || act === 'kminus') {
+                const m = a.getAttribute('data-m');
+                state.keys[m] = Math.max(0, (state.keys[m] || 0) + (act === 'kplus' ? 1 : -1));
+                state.keySource = 'counted';
+            }
             if (act === 'setcustom') {
                 const x = parseInt($('ctnav-cx').value, 10), y = parseInt($('ctnav-cy').value, 10);
                 state.custom = Number.isFinite(x) && Number.isFinite(y) ? { name: `Custom ${x}, ${y}`, x, y } : null;
@@ -334,6 +424,17 @@
         $('ctnav-pos').textContent = pos
             ? `You: ${pos.x}, ${pos.y} · tracking ${pool().length} item(s)`
             : 'Position unknown, move one step.';
+        const label = { bronze: '🥉 Bronze', silver: '🥈 Silver', gold: '🥇 Gold' };
+        $('ctnav-keys').innerHTML = 'Keys:' + METALS.map(m =>
+            ` <span>${label[m]} <b>${state.keys[m] || 0}</b></span>` +
+            `<button class="kb" data-a="kminus" data-m="${m}">−</button><button class="kb" data-a="kplus" data-m="${m}">+</button>`
+        ).join('') + ` <span class="muted">(${state.keySource})</span>`;
+        if (pos) {
+            const locked = lockedChests().sort((a, b) => dist(pos, a) - dist(pos, b)).slice(0, 3);
+            $('ctnav-locked').innerHTML = locked.length
+                ? 'Locked: ' + locked.map(c => `${c.name} at ${c.x}, ${c.y} (need ${metalOf(c)} key)`).join('; ')
+                : '';
+        }
         $('ctnav-quest').style.display = state.mode === 'route' ? 'block' : 'none';
         $('ctnav-custom').style.display = state.mode === 'custom' ? 'block' : 'none';
 
@@ -355,6 +456,13 @@
         }
 
         let html = '';
+        const needed = neededMetals();
+        if (t && t.type === 'key' && needed.has(metalOf(t))) {
+            html += `<div style="color:#f1948a;margin-top:6px">This key opens a locked ${metalOf(t)} chest you have seen.</div>`;
+        }
+        if (t && t.type === 'chest') {
+            html += `<div style="color:#53d187;margin-top:6px">You have a ${metalOf(t)} key for this chest.</div>`;
+        }
         if (detour) {
             html += `<div style="color:#f5b041;margin-top:6px">Pickup first (+${detour.extra} extra step${detour.extra === 1 ? '' : 's'}):</div>`;
             html += targetBlock(detour, 'detour');
