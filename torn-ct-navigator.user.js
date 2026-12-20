@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.3.0
+// @version      1.3.1
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addStyle
+// @grant        GM_setClipboard
 // @run-at       document-start
 // @homepageURL  https://github.com/Ste5144/Torn-Script
 // @updateURL    https://raw.githubusercontent.com/Ste5144/Torn-Script/main/torn-ct-navigator.user.js
@@ -69,6 +70,7 @@
     let items = [];            // items in the latest response
     const mem = new Map();     // remembered items: "x,y" -> item + seen
     let mapId = 'main';        // which CT map the coordinates belong to
+    const lastData = {};       // latest raw responses, for the Copy data button
 
     // Value weighting for Collect mode and detour tie-breaks (higher = more worth it)
     const PRI = {
@@ -121,6 +123,7 @@
 
     function onMapData(data, fresh) {
         if (state.debug) console.log('[CT Nav] response', data);
+        lastData[fresh ? 'initMap' : 'move'] = data;
         if (fresh) { mem.clear(); mapId = detectMap(data); } // new map or reload
         const p = extractPos(data) || domPos();
         if (p) pos = p;
@@ -196,7 +199,8 @@
 
     function extractPos(data) {
         const md = (data && data.mapData) || {};
-        const candidates = [md.position, data && data.position, md.user && md.user.position, md.player && md.player.position];
+        const ud = (data && data.userData) || {};
+        const candidates = [md.position, ud.position, ud, data && data.position, md.user && md.user.position, md.player && md.player.position];
         for (const c of candidates) {
             if (c && Number.isFinite(+c.x) && Number.isFinite(+c.y)) return { x: +c.x, y: +c.y };
         }
@@ -352,7 +356,7 @@
         root.id = 'ctnav';
         if (state.collapsed) root.classList.add('collapsed');
         root.innerHTML = `
-<div class="hd"><span>🧭 CT Navigator</span><button data-a="toggle" title="Minimise">▁</button></div>
+<div class="hd"><span>🧭 CT Navigator</span><span><button data-a="copydata" title="Copy map data to send to Claude">📋 Copy data</button><button data-a="toggle" title="Minimise">▁</button></span></div>
 <div class="bd">
   <div id="ctnav-pos" class="muted">Position unknown, move one step.</div>
   <div class="keys" id="ctnav-keys"></div>
@@ -432,6 +436,13 @@
                 const m = a.getAttribute('data-m');
                 state.keys[m] = Math.max(0, (state.keys[m] || 0) + (act === 'kplus' ? 1 : -1));
                 state.keySource = 'counted';
+            }
+            if (act === 'copydata') {
+                const has = lastData.initMap || lastData.move;
+                GM_setClipboard(JSON.stringify({ version: GM_info.script.version, page: location.href, data: lastData }, null, 1));
+                a.textContent = has ? '✅ Copied' : '⚠ Reload CT first';
+                setTimeout(() => { a.textContent = '📋 Copy data'; }, 2500);
+                return;
             }
             if (act === 'savechest' || act === 'unsave') {
                 const [x, y] = a.getAttribute('data-k').split(',').map(Number);
