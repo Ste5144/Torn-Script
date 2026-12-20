@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.3.3
+// @version      1.3.4
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -70,6 +70,7 @@
     let items = [];            // items in the latest response
     const mem = new Map();     // remembered items: "x,y" -> item + seen
     let mapId = 'main';        // which CT map the coordinates belong to
+    let mapName = '';          // e.g. "Police Navidad" (player map) or the official map's name
     const lastData = {};       // latest raw responses, for the Copy data button
 
     // Value weighting for Collect mode and detour tie-breaks (higher = more worth it)
@@ -124,7 +125,11 @@
     function onMapData(data, fresh) {
         if (state.debug) console.log('[CT Nav] response', data);
         lastData[fresh ? 'initMap' : 'move'] = data;
-        if (fresh) { mem.clear(); mapId = detectMap(data); } // new map or reload
+        if (fresh) {
+            mem.clear(); mapId = detectMap(data); // new map or reload
+            const mm = data && data.mapData && data.mapData.map;
+            mapName = (mm && mm.name) || '';
+        }
         const p = extractPos(data) || domPos();
         if (p) pos = p;
         const list = data && data.mapData && data.mapData.items;
@@ -521,7 +526,7 @@
 
         if (!pos) { const p = domPos(); if (p) pos = p; }
         $('ctnav-pos').textContent = pos
-            ? `You: ${pos.x}, ${pos.y} · tracking ${pool().length} item(s)`
+            ? `${mapName ? '🗺 ' + mapName + ' · ' : ''}You: ${pos.x}, ${pos.y} · tracking ${pool().length} item(s)`
             : 'Position unknown, move one step.';
         const label = { bronze: '🥉 Bronze', silver: '🥈 Silver', gold: '🥇 Gold' };
         $('ctnav-keys').innerHTML = 'Keys:' + METALS.map(m =>
@@ -556,7 +561,8 @@
 
         if (state.mode === 'route') {
             const s = QUEST[state.step];
-            $('ctnav-steptext').textContent = s.t + (s.x !== undefined ? ` (${s.x}, ${s.y})` : '');
+            $('ctnav-steptext').textContent = s.t + (s.x !== undefined ? ` (${s.x}, ${s.y})` : '') +
+                ' (Coordinates are for the official Christmas Town map' + (mapName ? `; you are on "${mapName}"` : '') + '.)';
             $('ctnav-stepno').textContent = `${state.step + 1} / ${QUEST.length}`;
         }
 
