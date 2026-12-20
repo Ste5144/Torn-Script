@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.2.0
+// @version      1.3.0
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -31,6 +31,9 @@
  *    Chests you cannot open yet are remembered (30 min) and listed as "Locked".
  *  - Keys whose metal matches a locked chest get top priority. Once you hold one, the
  *    navigator routes you back to the chest. Combination chests need no key.
+ *  - Saved chests: press 📌 on a locked chest (or tick "Auto-save locked chests") to keep it
+ *    until you open it or remove it, even after a reload. Saved chests are tied to the map
+ *    you saw them on, and are dropped if you come back and Torn no longer shows them.
  *  - Key counts come from the inventory in Torn's map data when it is there ("from game").
  *    Otherwise they are counted by the script ("counted"): +1 when you step onto a key,
  *    -1 when a chest next to you opens. Use the +/- buttons to correct them.
@@ -52,7 +55,7 @@
     const DEFAULTS = {
         mode: 'route', step: 0, custom: null, pickup: true, maxDetour: 6, remember: true, viewR: 6,
         types: { gift: true, key: true, chest: true, combo: true },
-        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted',
+        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false,
         flipX: false, flipY: false, collapsed: false, debug: false
     };
     const saved = GM_getValue(STORE, {});
@@ -65,6 +68,7 @@
     let pos = null;            // { x, y }
     let items = [];            // items in the latest response
     const mem = new Map();     // remembered items: "x,y" -> item + seen
+    let mapId = 'main';        // which CT map the coordinates belong to
 
     // Value weighting for Collect mode and detour tie-breaks (higher = more worth it)
     const PRI = {
@@ -117,7 +121,7 @@
 
     function onMapData(data, fresh) {
         if (state.debug) console.log('[CT Nav] response', data);
-        if (fresh) mem.clear(); // new map or reload: coordinates may belong to a different map
+        if (fresh) { mem.clear(); mapId = detectMap(data); } // new map or reload
         const p = extractPos(data) || domPos();
         if (p) pos = p;
         const list = data && data.mapData && data.mapData.items;
@@ -151,15 +155,36 @@
         return found ? counts : null;
     }
 
+    // Map identity for saved chests. Field names are a best guess; falls back to the page hash.
+    function detectMap(data) {
+        const md = (data && data.mapData) || {};
+        const c = [md.mapID, md.mapId, md.id, md.map && (md.map.id || md.map.name), md.name, md.title, data && data.mapID];
+        for (const v of c) if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+        const h = (location.hash.match(/map(?:id)?=([^&]+)/i) || [])[1];
+        return h ? decodeURIComponent(h) : 'main';
+    }
+    const savedHere = () => state.saved.filter(c => c.map === mapId);
+    const isSaved = i => state.saved.some(c => c.map === mapId && c.x === i.x && c.y === i.y);
+    function saveChest(i) {
+        if (!i || isSaved(i)) return;
+        state.saved.push({ name: i.name, type: i.type, x: i.x, y: i.y, map: mapId, savedAt: Date.now() });
+        save();
+    }
+    function unsaveAt(x, y) {
+        state.saved = state.saved.filter(c => !(c.map === mapId && c.x === x && c.y === y));
+        save();
+    }
+
     function onChestOpened(data) {
         if (state.debug) console.log('[CT Nav] openChest', data);
         if (!data || data.status !== 'success' || !pos) return;
         let chest = null;
-        for (const m of mem.values()) {
+        for (const m of [...mem.values(), ...savedHere()]) {
             if (m.type === 'chest' && dist(m, pos) <= 1 && (!chest || dist(m, pos) < dist(chest, pos))) chest = m;
         }
         if (chest) {
             mem.delete(key(chest));
+            unsaveAt(chest.x, chest.y);
             if (state.keySource !== 'from game') {
                 const metal = metalOf(chest);
                 state.keys[metal] = Math.max(0, (state.keys[metal] || 0) - 1);
@@ -221,10 +246,19 @@
             if (missingInView || (steppedOn && !isChest) || now - m.seen > ttl) mem.delete(k);
         }
         for (const i of items) mem.set(key(i), Object.assign({}, i, { seen: now }));
+        // Saved chests: drop if you are close enough to see the tile and Torn no longer sends it
+        if (haveList && pos) {
+            const before = state.saved.length;
+            state.saved = state.saved.filter(c => !(c.map === mapId && dist(c, pos) <= state.viewR && dist(c, pos) > 0 && !current.has(key(c))));
+            if (state.saved.length !== before) save();
+        }
+        if (state.autoSave) items.filter(i => i.type === 'chest' && !canOpen(i)).forEach(saveChest);
     }
 
     function allTracked() {
-        const src = state.remember ? [...mem.values()] : items;
+        const src = (state.remember ? [...mem.values()] : items.slice());
+        const seen = new Set(src.map(key));
+        for (const c of savedHere()) if (!seen.has(key(c))) src.push(Object.assign({ saved: true }, c));
         return src.filter(i => state.types[i.type] && !(pos && dist(i, pos) === 0));
     }
     // Targets: everything enabled except chests you cannot open yet
@@ -353,6 +387,7 @@
       <label><input type="checkbox" data-type="chest"> Key chests</label>
       <label><input type="checkbox" data-type="combo"> Combo chests</label><br>
       <label><input type="checkbox" id="ctnav-rem"> Remember items out of view (10 min)</label><br>
+      <label><input type="checkbox" id="ctnav-auto"> Auto-save locked chests</label><br>
       <label><input type="checkbox" id="ctnav-fy"> Flip N/S</label>
       <label><input type="checkbox" id="ctnav-fx"> Flip E/W</label>
       <label><input type="checkbox" id="ctnav-dbg"> Debug</label>
@@ -366,6 +401,7 @@
         $('ctnav-pickup').checked = state.pickup;
         $('ctnav-detour').value = state.maxDetour;
         $('ctnav-rem').checked = state.remember;
+        $('ctnav-auto').checked = state.autoSave;
         $('ctnav-fy').checked = state.flipY;
         $('ctnav-fx').checked = state.flipX;
         $('ctnav-dbg').checked = state.debug;
@@ -377,6 +413,7 @@
         bind('ctnav-pickup', t => { state.pickup = t.checked; });
         bind('ctnav-detour', t => { const n = parseInt(t.value, 10); state.maxDetour = Number.isFinite(n) ? Math.max(0, n) : 6; });
         bind('ctnav-rem', t => { state.remember = t.checked; });
+        bind('ctnav-auto', t => { state.autoSave = t.checked; if (t.checked) lockedChests().forEach(saveChest); });
         bind('ctnav-fy', t => { state.flipY = t.checked; });
         bind('ctnav-fx', t => { state.flipX = t.checked; });
         bind('ctnav-dbg', t => { state.debug = t.checked; });
@@ -395,6 +432,11 @@
                 const m = a.getAttribute('data-m');
                 state.keys[m] = Math.max(0, (state.keys[m] || 0) + (act === 'kplus' ? 1 : -1));
                 state.keySource = 'counted';
+            }
+            if (act === 'savechest' || act === 'unsave') {
+                const [x, y] = a.getAttribute('data-k').split(',').map(Number);
+                if (act === 'unsave') unsaveAt(x, y);
+                else saveChest(allTracked().find(i => i.x === x && i.y === y));
             }
             if (act === 'setcustom') {
                 const x = parseInt($('ctnav-cx').value, 10), y = parseInt($('ctnav-cy').value, 10);
@@ -430,10 +472,27 @@
             `<button class="kb" data-a="kminus" data-m="${m}">−</button><button class="kb" data-a="kplus" data-m="${m}">+</button>`
         ).join('') + ` <span class="muted">(${state.keySource})</span>`;
         if (pos) {
-            const locked = lockedChests().sort((a, b) => dist(pos, a) - dist(pos, b)).slice(0, 3);
-            $('ctnav-locked').innerHTML = locked.length
-                ? 'Locked: ' + locked.map(c => `${c.name} at ${c.x}, ${c.y} (need ${metalOf(c)} key)`).join('; ')
-                : '';
+            const unsavedLocked = lockedChests().filter(c => !isSaved(c))
+                .sort((a, b) => dist(pos, a) - dist(pos, b)).slice(0, 3);
+            const saved = savedHere().slice().sort((a, b) => dist(pos, a) - dist(pos, b));
+            let lh = '';
+            if (unsavedLocked.length) {
+                lh += '<div>Locked:</div><ul>' + unsavedLocked.map(c =>
+                    `<li>${c.name} at ${c.x}, ${c.y} (need ${metalOf(c)} key) ` +
+                    `<button class="kb" style="width:auto;padding:0 4px" data-a="savechest" data-k="${c.x},${c.y}" title="Save until I have the key">📌 Save</button></li>`
+                ).join('') + '</ul>';
+            }
+            if (saved.length) {
+                lh += `<div style="color:#5dade2">📌 Saved chests (${saved.length}):</div><ul>` + saved.map(c => {
+                    const ok = canOpen(c);
+                    return `<li style="color:${ok ? '#53d187' : '#f1948a'}">${c.name} at ${c.x}, ${c.y} · ${dist(pos, c)} steps · ` +
+                        `${ok ? 'have key ✅' : 'need ' + metalOf(c) + ' key'} ` +
+                        `<button class="kb" data-a="unsave" data-k="${c.x},${c.y}" title="Remove">✖</button></li>`;
+                }).join('') + '</ul>';
+            }
+            const otherMaps = state.saved.length - saved.length;
+            if (otherMaps > 0) lh += `<div class="muted">${otherMaps} saved on other maps.</div>`;
+            $('ctnav-locked').innerHTML = lh;
         }
         $('ctnav-quest').style.display = state.mode === 'route' ? 'block' : 'none';
         $('ctnav-custom').style.display = state.mode === 'custom' ? 'block' : 'none';
