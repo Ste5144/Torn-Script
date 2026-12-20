@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.3.4
+// @version      1.4.0
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -56,7 +56,7 @@
     const DEFAULTS = {
         mode: 'route', step: 0, custom: null, pickup: true, maxDetour: 6, remember: true, viewR: 6,
         types: { gift: true, key: true, chest: true, combo: true },
-        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false, panelPos: null,
+        keys: { bronze: 0, silver: 0, gold: 0 }, keySource: 'counted', saved: [], autoSave: false, panelPos: null, autoStep: true,
         flipX: false, flipY: false, collapsed: false, debug: false
     };
     const saved = GM_getValue(STORE, {});
@@ -84,9 +84,9 @@
 
     // ---------- Snowglobe quest (CT 2026), summarised from the community forum guide ----------
     const QUEST = [
-        { t: 'Go to the crystal cave entrance.', x: 78, y: 59 },
-        { t: 'Inside the cave, head to the far south-east and walk straight through the room full of penguins.' },
-        { t: 'Go north-east through the Pingu room, north through the zombie halls, north through the smeltery, then loop west and enter the cave at the end of the path.' },
+        { t: 'Go to the crystal cave entrance and walk in. This step ticks itself off when you are inside.', x: 78, y: 59, done: 'enterCave' },
+        { t: 'Inside the cave, head to the far south-east and walk straight through the room full of penguins.', x: 120, y: -133, approx: true },
+        { t: 'Go north-east through the Pingu room, north through the zombie halls, north through the smeltery, then loop west and enter the cave at the end of the path.', x: 120, y: -133, approx: true },
         { t: 'Talk to the large central goblin to start the puzzle. Use the minecart to unlock fast travel. Carts: north of fast travel = platinum, gold, silver, coal. South = crystal, iron, gold (upper) / tin (lower), coal. One item at a time; red bins discard.' },
         { t: 'Ti wants IRON.', x: 131, y: -132 },
         { t: 'Do wants TIN.', x: 106, y: -129 },
@@ -97,9 +97,9 @@
         { t: 'La wants PLATINUM.', x: 139, y: -141 },
         { t: 'Talk to the large goblin repeatedly until he gives you the NECKLACE. You cannot progress without it.' },
         { t: 'Take silver from a cart, go back to the penguin room and talk to a few penguins. If none mention silver or the fortune teller, go back a step.' },
-        { t: 'Return to spawn using the circular-arrows icon next to your coordinates.' },
+        { t: 'Return to spawn using the circular-arrows icon next to your coordinates. This step ticks itself off when you are out of the cave.', done: 'leaveCave' },
         { t: 'Fortune teller at the carnival. Keep stepping between her and the opposite chair until her dialogue finishes. "Closed" means no necklace.', x: 157, y: 27 },
-        { t: 'Go north behind the tent and follow the frozen river. AVOID LARGE CRACKS. At the bridge you cannot pass under, exit east, cross the road, follow the fence north to the footbridge, rejoin the river. Target: crashed car.', x: 176, y: 123 },
+        { t: 'Go north behind the tent and follow the frozen river. AVOID LARGE CRACKS. At the bridge you cannot pass under, exit east, cross the road, follow the fence north to the footbridge, rejoin the river. Target: crashed car.', x: 176, y: 123, done: 'arrive' },
         { t: 'Head north-east to the road, then north to the prison gate. Press the green button. Keep away from the convict.', x: 184, y: 158 },
         { t: 'Through the hole in the fence and round the perimeter to the only tower that opens.', x: 200, y: 157 },
         { t: 'Climb the tower. Take the keycard left of the sleeping guard (hug the south wall, then go north). Do not walk into the guard. Locked door = go back to the fortune teller.' },
@@ -141,7 +141,25 @@
             if (k) { state.keys = k; state.keySource = 'from game'; save(); }
         }
         updateMemory(Array.isArray(list));
+        checkAutoStep();
         render();
+    }
+
+    // Moves the quest on by itself for travel steps. The crystal cave is the part of the
+    // official map below y = 0 (the goblins are at y -124 to -142).
+    let stepNote = '';
+    function checkAutoStep() {
+        if (state.mode !== 'route' || !state.autoStep || !pos) return;
+        const s = QUEST[state.step];
+        if (!s || !s.done) return;
+        const ok = s.done === 'enterCave' ? pos.y < 0
+            : s.done === 'leaveCave' ? pos.y > 0
+            : s.done === 'arrive' ? dist(pos, s) <= 1 : false;
+        if (!ok || state.step >= QUEST.length - 1) return;
+        state.step += 1;
+        stepNote = `✅ Step ${state.step} done. Now on step ${state.step + 1}.`;
+        save();
+        setTimeout(() => { stepNote = ''; render(); }, 8000);
     }
 
     // CT inventory keys look like {category: "keys", name: "Bronze Key", quantity: 2}.
@@ -280,7 +298,7 @@
     function goal() {
         if (state.mode === 'route') {
             const s = QUEST[state.step];
-            return s && s.x !== undefined ? { name: `Quest step ${state.step + 1}`, x: s.x, y: s.y } : null;
+            return s && s.x !== undefined ? { name: `Quest step ${state.step + 1}${s.approx ? ' (goblin area, rough direction)' : ''}`, x: s.x, y: s.y } : null;
         }
         if (state.mode === 'custom') return state.custom;
         return null;
@@ -392,6 +410,7 @@
       <label><input type="checkbox" data-type="combo"> Combo chests</label><br>
       <label><input type="checkbox" id="ctnav-rem"> Remember items out of view (10 min)</label><br>
       <label><input type="checkbox" id="ctnav-auto"> Auto-save locked chests</label><br>
+      <label><input type="checkbox" id="ctnav-autostep"> Move quest steps on automatically</label><br>
       <label><input type="checkbox" id="ctnav-fy"> Flip N/S</label>
       <label><input type="checkbox" id="ctnav-fx"> Flip E/W</label>
       <label><input type="checkbox" id="ctnav-dbg"> Debug</label>
@@ -408,6 +427,7 @@
         $('ctnav-detour').value = state.maxDetour;
         $('ctnav-rem').checked = state.remember;
         $('ctnav-auto').checked = state.autoSave;
+        $('ctnav-autostep').checked = state.autoStep;
         $('ctnav-fy').checked = state.flipY;
         $('ctnav-fx').checked = state.flipX;
         $('ctnav-dbg').checked = state.debug;
@@ -419,6 +439,7 @@
         bind('ctnav-pickup', t => { state.pickup = t.checked; });
         bind('ctnav-detour', t => { const n = parseInt(t.value, 10); state.maxDetour = Number.isFinite(n) ? Math.max(0, n) : 6; });
         bind('ctnav-rem', t => { state.remember = t.checked; });
+        bind('ctnav-autostep', t => { state.autoStep = t.checked; checkAutoStep(); });
         bind('ctnav-auto', t => { state.autoSave = t.checked; if (t.checked) lockedChests().forEach(saveChest); });
         bind('ctnav-fy', t => { state.flipY = t.checked; });
         bind('ctnav-fx', t => { state.flipX = t.checked; });
@@ -564,6 +585,8 @@
             $('ctnav-steptext').textContent = s.t + (s.x !== undefined ? ` (${s.x}, ${s.y})` : '') +
                 ' (Coordinates are for the official Christmas Town map' + (mapName ? `; you are on "${mapName}"` : '') + '.)';
             $('ctnav-stepno').textContent = `${state.step + 1} / ${QUEST.length}`;
+            if (stepNote) $('ctnav-steptext').textContent = stepNote + ' ' + $('ctnav-steptext').textContent;
+            if (s.approx) $('ctnav-steptext').textContent += ' The arrow only shows the general direction of the goblins; the cave path winds, so follow the text.';
         }
 
         const out = $('ctnav-out');

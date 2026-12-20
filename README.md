@@ -352,6 +352,7 @@ A compass panel for Christmas Town, built to run alongside CT Helper+ (Greasy Fo
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.4.0 | 20 Dec 2026 | Quest moves on by itself: into the cave (y below 0), out of the cave, and on reaching the crashed car (setting, on by default). Cave walking steps point roughly at the goblin area. |
 | 1.3.4 | 20 Dec 2026 | Shows the current map name; quest steps note that the coordinates are for the official Christmas Town map. |
 | 1.3.3 | 20 Dec 2026 | Key counts read from the CT inventory (category "keys"); a metal not listed counts as 0. Checked against real map data: position and map name already read correctly. |
 | 1.3.2 | 20 Dec 2026 | Panel can be dragged by its title bar (mouse or touch); position saved; double-click the title to reset to the bottom-right corner. |
