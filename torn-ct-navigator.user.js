@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CT Navigator (companion to CT Helper+)
 // @namespace    sterlingarcher.ct.navigator
-// @version      1.3.2
+// @version      1.3.3
 // @description  Display-only Christmas Town compass. Route mode heads for the Snowglobe quest (or custom) coordinates and detours for gifts, keys and chests that are only a few steps off the line. Key-aware: chests are only targeted when you hold the matching key, and keys you need are prioritised. Collect mode picks the best-value item nearby. Takes no game actions.
 // @match        https://www.torn.com/christmas_town.php*
 // @grant        unsafeWindow
@@ -139,23 +139,18 @@
         render();
     }
 
-    // Looks for key entries in the CT inventory. Field names are not documented, so it checks
-    // the likely ones. Returns null if no key-like entries are found (counting stays manual).
+    // CT inventory keys look like {category: "keys", name: "Bronze Key", quantity: 2}.
+    // The inventory only lists keys you hold, so a metal that is missing means 0.
     function keysFromInventory(inv) {
         const counts = { bronze: 0, silver: 0, gold: 0 };
-        let found = false;
         for (const e of inv) {
             if (!e || typeof e !== 'object') continue;
-            const text = [e.category, e.type, e.name, e.title, e.itemName, e.image && e.image.url, e.url]
-                .filter(v => typeof v === 'string').join(' ').toLowerCase();
-            if (!/key/.test(text) || /keycard/.test(text)) continue;
-            const m = /gold/.test(text) ? 'gold' : /silver/.test(text) ? 'silver' : /bronze/.test(text) ? 'bronze' : null;
-            if (!m) continue;
-            const q = +e.quantity || +e.amount || +e.qty || +e.count || 1;
-            counts[m] += q;
-            found = true;
+            const name = String(e.name || '').toLowerCase();
+            if (e.category !== 'keys' && !/\bkey\b/.test(name)) continue;
+            const m = /gold/.test(name) ? 'gold' : /silver/.test(name) ? 'silver' : /bronze/.test(name) ? 'bronze' : null;
+            if (m) counts[m] += +e.quantity || 1;
         }
-        return found ? counts : null;
+        return counts;
     }
 
     // Map identity for saved chests. Field names are a best guess; falls back to the page hash.
